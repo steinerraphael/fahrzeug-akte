@@ -1,6 +1,6 @@
 /* Fahrzeug-Akte Service Worker: App offline verfügbar machen.
    Google-Anfragen (Anmeldung, Drive) werden NIE zwischengespeichert. */
-const VERSION = "fa-2026-12-03-8";
+const VERSION = "fa-2026-12-03-9";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png"];
 const CDN = /^(cdnjs\.cloudflare\.com|cdn\.jsdelivr\.net|unpkg\.com|tessdata\.projectnaptha\.com)$/;
 

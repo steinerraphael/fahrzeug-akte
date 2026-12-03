@@ -1029,6 +1029,7 @@ function reviewForm(ctx){
       <label for="d_ws">Aussteller</label><input id="d_ws" value="${esc(p.workshop)}">${hint("workshop")}
       <label for="d_km">km-Stand</label><input id="d_km" type="number" inputmode="numeric" min="0" value="${esc(p.km)}">${hint("km")}
       <label for="d_cost">Betrag (€)</label><input id="d_cost" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(p.cost)}">${hint("cost")}
+      <div class="nextrows" id="lnkbox"><span class="label">Verknüpfte Belege</span><div id="lnkrows"></div></div>
       <div class="nextrows" id="dmgbox"><span class="label">Behebt Schäden / HU-Mängel</span><div id="dmgrows"></div></div>
       <div class="nextrows" id="defbox" ${p.cat==="HU/AU"||(p.defects&&p.defects.length)?"":"hidden"}><span class="label">Mängel und Hinweise aus dem Bericht</span><div id="defrows"></div><button class="btn ghost sm" type="button" data-act="defadd" style="align-self:flex-start">+ Mangel</button>
       <p class="note">Angehakte Mängel werden als offener Schaden angelegt, damit du die Reparatur später verknüpfen kannst. Bei erheblichen Mängeln ist eine Nachprüfung innerhalb eines Monats nötig.</p></div>
@@ -1042,7 +1043,7 @@ function reviewForm(ctx){
   if(res&&res.preview) $("#pv").appendChild(res.preview);
   (p.next||[]).forEach(n=>addNextRow(n));
   (p.defects||[]).forEach(x=>addDefRow(x,!edit&&x.sev!=="Hinweis"));
-  renderDmgRows(ctx,vid);$("#d_v").addEventListener("change",()=>renderDmgRows(ctx,$("#d_v").value));
+  renderDmgRows(ctx,vid);renderLinkRows(ctx,vid);$("#d_v").addEventListener("change",()=>{renderDmgRows(ctx,$("#d_v").value);renderLinkRows(ctx,$("#d_v").value)});
   if(edit&&ctx.doc.cat==="HU/AU") $("#defbox .label").insertAdjacentHTML("afterend",`<button class="btn ghost sm" type="button" data-act="defrescan" style="align-self:flex-start">Mängel neu auslesen</button>`);
   if(p.cat==="HU/AU"&&!(p.defects||[]).length&&!edit) $("#defrows").innerHTML=`<p class="note" id="defnone">Keine Mängel erkannt. Falls doch welche im Bericht stehen: „+ Mangel“.</p>`;
   $("#d_cat").addEventListener("change",()=>{if($("#d_cat").value==="HU/AU")$("#defbox").hidden=false});
@@ -1064,7 +1065,7 @@ function readReview(){
   const g=id=>$("#"+id).value.trim();
   const next=[...document.querySelectorAll("#nrows .nextrow")].map(r=>({label:r.querySelector(".n_l").value.trim(),date:r.querySelector(".n_d").value,km:r.querySelector(".n_k").value?+r.querySelector(".n_k").value:""})).filter(n=>n.label&&n.date);
   const defects=[...document.querySelectorAll("#defrows .defrow")].map(r=>({text:r.querySelector(".df_x").value.trim(),sev:r.querySelector(".df_s").value,take:r.querySelector(".df_t").checked})).filter(x=>x.text);
-  return {defects,dmgs:[...document.querySelectorAll("#dmgrows .dm_l:checked")].map(x=>x.value),vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
+  return {links:[...document.querySelectorAll("#lnkrows .lk_l:checked")].map(x=>x.value),defects,dmgs:[...document.querySelectorAll("#dmgrows .dm_l:checked")].map(x=>x.value),vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
 }
 async function saveReview(){
   const f=readReview();
@@ -1078,7 +1079,7 @@ async function saveReview(){
       Object.assign(d,fields);
       const to=a.vehicles.find(x=>x.id===f.vid);
       if(to&&to!==from){from.docs=from.docs.filter(z=>z!==d);to.docs.push(d);moved=true}
-      linkDamage(a,f,docId);addDefectDamages(a,f,docId);
+      linkDamage(a,f,docId);addDefectDamages(a,f,docId);setLinks(a.vehicles.find(x=>x.docs.some(z=>z.id===docId)),docId,f.links);
     });
     if(moved) toast("Hinweis: Die Datei bleibt im Ordner des ursprünglichen Fahrzeugs.");
   }else{
@@ -1090,7 +1091,7 @@ async function saveReview(){
     await store.write(join(dir,name),file);
     await mutate(a=>{
       const x=a.vehicles.find(y=>y.id===f.vid);if(!x) throw new Error("Fahrzeug nicht gefunden.");
-      const nid=uid();x.docs.push({id:nid,...fields,qr:(reviewCtx.res&&reviewCtx.res.qr)||[],hash:item.hash||"",text:((reviewCtx.res&&reviewCtx.res.text)||"").slice(0,6000),analyzed:todayISO(),file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);
+      const nid=uid();x.docs.push({id:nid,...fields,qr:(reviewCtx.res&&reviewCtx.res.qr)||[],hash:item.hash||"",text:((reviewCtx.res&&reviewCtx.res.text)||"").slice(0,6000),analyzed:todayISO(),file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);setLinks(x,nid,f.links);
       if(f.km&&(!x.km||f.km>x.km)) x.km=f.km;
     });
     if(item.fromInbox){try{await store.remove(join("Eingang",item.name))}catch(e){toast("Datei im Eingang konnte nicht entfernt werden. Bitte manuell löschen.")}}
@@ -1114,6 +1115,20 @@ function linkDamage(a,f,docId){
     if(sel.includes(dm.id)){dm.status="repariert";dm.repairDocId=docId;dm.fixed=f.date;dm.cost=sel.length===1?f.cost:"";dm.reason=""}
   }
 }
+function linkedIds(v,id){return new Set([...(v.docs.find(d=>d.id===id)||{}).links||[],...v.docs.filter(d=>(d.links||[]).includes(id)).map(d=>d.id)])}
+function renderLinkRows(ctx,vid){
+  const box=$("#lnkrows");if(!box) return;const vv=akte.vehicles.find(x=>x.id===vid);const id=ctx.doc&&ctx.doc.id;
+  const others=(vv?vv.docs:[]).filter(d=>d.id!==id).sort((a,b)=>b.date.localeCompare(a.date));
+  const sel=id?linkedIds(vv,id):new Set();
+  if(!others.length){box.innerHTML=`<p class="note">Noch keine anderen Belege bei diesem Fahrzeug.</p>`;return}
+  const row=d=>`<label class="dmgpick"><input type="checkbox" class="lk_l" value="${d.id}" ${sel.has(d.id)?"checked":""}><span><b>${esc(d.title||d.cat)}</b><br><span class="due-d">${esc(d.cat)} · ${dfmt(d.date)}${d.cost!==""&&d.cost!=null?" · "+eur(d.cost):""}</span></span></label>`;
+  const on=others.filter(d=>sel.has(d.id)),off=others.filter(d=>!sel.has(d.id));
+  box.innerHTML=on.map(row).join("")+(off.length?`<details><summary>${on.length?"Weitere Belege verknüpfen":"Beleg verknüpfen, z. B. HU-Bericht ↔ Reparatur, Angebot ↔ Rechnung"} (${off.length})</summary><div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">${off.map(row).join("")}</div></details>`:"");
+}
+function setLinks(v,id,sel){
+  const d=v.docs.find(z=>z.id===id);if(!d) return;d.links=[...new Set(sel)].filter(x=>x!==id&&v.docs.some(z=>z.id===x));
+  for(const o of v.docs){if(o.id===id) continue;const has=(o.links||[]).includes(id);if(d.links.includes(o.id)&&!has) o.links=[...(o.links||[]),id];if(!d.links.includes(o.id)&&has) o.links=o.links.filter(x=>x!==id)}
+}
 function renderDmgRows(ctx,vid){
   const box=$("#dmgrows");if(!box) return;
   const vv=akte.vehicles.find(x=>x.id===vid);const docId=ctx.doc&&ctx.doc.id;
@@ -1135,6 +1150,12 @@ async function viewDoc(d){
     ${(()=>{const dm=akte.vehicles.flatMap(x=>x.damages||[]).find(x=>x.repairDocId===d.id);return dm?`<div class="infobox">Reparatur zum Schaden <b>${esc(dm.title)}</b> vom ${dfmt(dm.date)}</div>`:""})()}
     ${(d.defects||[]).length?`<div class="panel"><h2>Mängel und Hinweise <span>${d.defects.length}</span></h2>${d.defects.map(x=>`<div class="setrow"><span>${esc(x.text)}</span><span class="pill ${x.sev==="Hinweis"?"ok":x.sev==="gering"?"warn":"crit"}">${esc(x.sev)}</span></div>`).join("")}</div>`:""}
     ${qrBlock(d.qr,false)}
+    ${(()=>{const v=akte.vehicles.find(x=>x.docs.includes(d));if(!v) return "";const ld=[...linkedIds(v,d.id)].map(i=>v.docs.find(z=>z.id===i)).filter(Boolean);
+      const fixes=(v.damages||[]).filter(z=>z.repairDocId===d.id),from=(v.damages||[]).filter(z=>z.sourceDocId===d.id);
+      if(!ld.length&&!fixes.length&&!from.length) return "";
+      const st=z=>{const s=dmgStatus(z);return `<span class="pill ${s.cls}">${s.txt}</span>`};
+      return `<div class="panel"><h2>Verknüpft</h2>${ld.map(o=>`<div class="setrow"><span>${esc(o.title||o.cat)} <span class="due-d">· ${esc(o.cat)} · ${dfmt(o.date)}</span></span><button class="btn ghost sm" type="button" data-act="open" data-id="${o.id}">Öffnen</button></div>`).join("")}
+        ${fixes.map(z=>`<div class="setrow"><span>Behebt: ${esc(z.title)}</span>${st(z)}</div>`).join("")}${from.map(z=>`<div class="setrow"><span>Mangel: ${esc(z.title)}${z.repairDocId&&z.repairDocId!==d.id?` <span class="due-d">· repariert mit ${esc((v.docs.find(o=>o.id===z.repairDocId)||{}).title||"Beleg")}</span>`:""}</span>${st(z)}</div>`).join("")}</div>`})()}
     <div class="row-actions" id="vacts"><button class="btn ghost sm" type="button" data-act="dedit" data-id="${d.id}">Bearbeiten</button></div>
     <div class="viewer" id="vw"><div class="spinner">Beleg wird geladen …</div></div>
     <p class="file">${esc(d.file)}</p>`);
