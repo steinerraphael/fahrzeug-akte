@@ -156,6 +156,7 @@ td.num,th.num{text-align:right}
 .form input,.form select,.form textarea{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);min-height:36px}
 .form input[type=checkbox]{width:auto;min-height:0}
 .form .hint{grid-column:2;font-size:12px;color:var(--warn);margin-top:-6px}
+.linkbtn{background:none;border:0;padding:0;color:var(--accent,#1d4ed8);text-decoration:underline;cursor:pointer;font:inherit}
 .nextrows{display:flex;flex-direction:column;gap:6px;grid-column:1/-1}
 .nextrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.9fr) auto;gap:6px}
 .nextrow input{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);width:100%;min-height:36px}
@@ -712,7 +713,7 @@ function parseDoc(text){
     ["Kauf/Verkauf",/kaufvertrag|gebrauchtwagen-?kauf|verkäufer.*käufer|käufer.*verkäufer/],
     ["Steuer",/kraftfahrzeugsteuer|kfz-steuer|hauptzollamt/],
     ["Versicherung",/versicherungsschein|beitragsrechnung|schadenfreiheitsklasse|kfz-versicherung|kfz-haftpflicht/],
-    ["HU/AU",/hauptuntersuchung|§\s?29\s?stvzo|abgasuntersuchung|untersuchungsbericht|prüfbericht|prüfplakette/],
+    ["HU/AU",/nachkontrolle|nach-?prüfung|nachuntersuchung|wiedervorführung|hauptuntersuchung|§\s?29\s?stvzo|abgasuntersuchung|untersuchungsbericht|prüfbericht|prüfplakette/],
     ["Inspektion",/inspektion|longlife|service nach herstellervorgabe|wartungsdienst|jahresservice/],
     ["Reifen",/reifenwechsel|radwechsel|reifenmontage|einlagerung|winterreifen|sommerreifen|ganzjahresreifen/],
     ["Wartung",/ölwechsel|oelwechsel|motoröl|zahnriemen|bremsflüssigkeit|luftfilter|kraftstofffilter|dieselfilter|pollenfilter|innenraumfilter/],
@@ -765,10 +766,12 @@ function parseDoc(text){
   }
   if(!title){title={Versicherung:"Versicherungsbeitrag",Steuer:"Kfz-Steuer",Zulassung:"Zulassungsbescheinigung","Kauf/Verkauf":"Kaufvertrag"}[r.cat]||"";if(!title)r.unsure.title=true}
   r.title=title.replace(/^ – /,"");
+  const follow=r.cat==="HU/AU"&&FOLLOW.test(low)&&!/hauptuntersuchung\s*(\(hu\))?\s*(inkl|nach|gem|§)|festgestellte\s+m[äa]ngel/i.test(low);
+  if(follow){r.title=/nachkontroll/i.test(low)?"HU-Nachkontrolle":"HU-Nachprüfung";r.defects=[];r.unsure.title=false}
 
   const has=n=>found.includes(n);
   const mY=re=>{const x=T.match(re);return x?endOfMonth(x[x.length-2],x[x.length-1]):null};
-  if(r.cat==="HU/AU"){
+  if(r.cat==="HU/AU"&&!follow){
     const d=mY(/(nächste|naechste)\s+(hu|hauptuntersuchung|untersuchung|prüfung)[^\d\n]{0,30}(\d{1,2})\s*[./]\s*(\d{4}|\d{2})/i);
     if(d) r.next.push({label:"HU / AU",date:d,km:""});
     else if(r.date){r.next.push({label:"HU / AU",date:addMonths(r.date,24),km:"",guess:true})}
@@ -794,9 +797,25 @@ const activeVehicles = () => akte.vehicles.filter(v=>!v.archived);
 function dues(v){
   const map={};
   for(const d of v.docs) for(const n of (d.next||[])){if(!n.date)continue;const c=map[n.label];if(!c||d.date>c.from) map[n.label]={label:n.label,date:n.date,km:n.km,from:d.date,src:`${d.cat} vom ${dfmt(d.date)}`}}
-  const nach=map["HU-Nachprüfung"];if(nach&&v.docs.some(d=>d.cat==="HU/AU"&&d.date>nach.from)) delete map["HU-Nachprüfung"];
+  for(const k of Object.keys(map)){const n=map[k];const r=dueResolvedBy(v,n);if(r) delete map[k]}
   const list=Object.values(map).concat((v.manual||[]).map(m=>({...m,src:m.note?"geplant · "+m.note:"geplant",manual:true})));
-  return list.sort((a,b)=>a.date.localeCompare(b.date));
+  return list.filter(d=>!(v.doneDues&&v.doneDues[calKey(d)])).sort((a,b)=>a.date.localeCompare(b.date));
+}
+/* Wiedervorführung / Nachprüfung gilt als erledigt, sobald danach ein HU-Beleg oder ein Nachkontroll-Beleg existiert */
+const FOLLOW=/nachkontroll|nach-?pr[üu]fung|nachuntersuch|wiedervorf[üu]hr|nachschau/i;
+const isFollowDue=n=>FOLLOW.test(n.label||"");
+const isFollowDoc=d=>FOLLOW.test(d.title||"")||(d.cat!=="HU/AU"&&FOLLOW.test(d.text||""));
+function dueResolvedBy(v,n){
+  if(!isFollowDue(n)) return null;
+  return v.docs.filter(d=>d.date>n.from&&(d.cat==="HU/AU"||isFollowDoc(d))).sort((a,b)=>a.date.localeCompare(b.date))[0]||null;
+}
+function doneDues(v){
+  const map={};
+  for(const d of v.docs) for(const n of (d.next||[])){if(!n.date)continue;const c=map[n.label];if(!c||d.date>c.from) map[n.label]={label:n.label,date:n.date,km:n.km,from:d.date,src:`${d.cat} vom ${dfmt(d.date)}`}}
+  const out=[];
+  for(const n of Object.values(map)){const r=dueResolvedBy(v,n);if(r) out.push({...n,by:r})}
+  for(const n of Object.values(map).concat(v.manual||[])){const m=v.doneDues&&v.doneDues[calKey(n)];if(m&&!out.some(x=>calKey(x)===calKey(n))) out.push({...n,manualDone:m})}
+  return out.sort((a,b)=>b.date.localeCompare(a.date));
 }
 function status(date){
   const days=Math.round((new Date(date+"T00:00:00")-new Date(todayISO()+"T00:00:00"))/864e5);
@@ -930,7 +949,7 @@ function dueRow(v,d,withActs){
   const st=status(d.date);const done=v.cal&&v.cal[calKey(d)];
   return `<div class="due-row">${dueIco(d)}<div style="min-width:0"><div class="due-t">${esc(d.label)}</div><div class="due-d">${dfmt(d.date)}${d.km?` oder bei ${kmf(d.km)}`:""}${d.label==="HU / AU"?` · Plakette Monat ${+d.date.slice(5,7)}`:""}</div>${withActs?`<div class="due-d">Quelle: ${esc(d.src)}</div>`:""}</div>
     <span class="pill ${st.cls}">${st.txt}</span>
-    ${withActs?`<span class="acts"><a class="btn ${done?"ghost":""} sm" href="${gcalUrl(v,d)}" target="_blank" rel="noopener" data-act="gcal" data-key="${esc(calKey(d))}">${done?"✓ Im Kalender":"In Google Kalender"}</a>${d.manual?`<button class="btn danger sm" type="button" data-act="mdel" data-id="${d.id}">Entfernen</button>`:""}</span>`:"<span></span>"}</div>`;
+    ${withActs?`<span class="acts"><a class="btn ${done?"ghost":""} sm" href="${gcalUrl(v,d)}" target="_blank" rel="noopener" data-act="gcal" data-key="${esc(calKey(d))}">${done?"✓ Im Kalender":"In Google Kalender"}</a><button class="btn ghost sm" type="button" data-act="duedone" data-key="${esc(calKey(d))}">Erledigt</button>${d.manual?`<button class="btn danger sm" type="button" data-act="mdel" data-id="${d.id}">Entfernen</button>`:""}</span>`:"<span></span>"}</div>`;
 }
 function kmChart(v){
   const pts=v.docs.filter(d=>d.km&&d.date).map(d=>({t:new Date(d.date).getTime(),km:+d.km,date:d.date})).sort((a,b)=>a.t-b.t);
@@ -969,7 +988,7 @@ function dashTimeline(v,ds){
   const pastH=past.map(d=>`<button class="tl-item ${d.cat==="HU/AU"?"hu":""}" type="button" data-act="open" data-id="${d.id}"><span class="tl-date">${dfmt(d.date)}${d.km?` · ${kmf(d.km)}`:""}</span>
     <div><div><span class="cat">${esc(d.cat)}</span>${esc(d.title||"–")}</div><div class="tl-meta">${esc(d.workshop)}</div></div><span class="amt">${eur(d.cost)}</span></button>`).join("");
   const nextH0=list=>list.map(d=>{const st=status(d.date);return `<div class="tl-item fut ${st.cls}"><span class="tl-date">${dfmt(d.date)}${d.km?` oder bei ${kmf(d.km)}`:""}</span>
-    <div><div><span class="cat">fällig</span>${esc(d.label)}</div><div class="tl-meta">${esc(d.src)}</div></div><span class="pill ${st.cls}">${st.txt}</span></div>`}).join("");
+    <div><div><span class="cat">fällig</span>${esc(d.label)}</div><div class="tl-meta">${esc(d.src)} · <button class="linkbtn" type="button" data-act="duedone" data-key="${esc(calKey(d))}">als erledigt markieren</button></div></div><span class="pill ${st.cls}">${st.txt}</span></div>`}).join("");
   const dmgOpen=(v.damages||[]).filter(isOpenDmg).map(x=>`<button class="tl-item fut crit" type="button" data-act="dmopen" data-id="${x.id}"><span class="tl-date">Schaden seit ${dfmt(x.date)}${x.where?` · ${esc(x.where)}`:""}</span><div><div><span class="cat">Schaden</span>${esc(x.title)}</div><div class="tl-meta">${x.photos&&x.photos.length?x.photos.length+" Foto(s)":"ohne Foto"}</div></div><span class="pill crit">offen</span></button>`).join("");
   const t=todayISO();const over=nextH0(next.filter(d=>d.date<t)),fut=nextH0(next.filter(d=>d.date>=t));
   return `<div class="tl dash">${pastH||`<p class="note">Noch nichts erfasst.</p>`}${over}<div class="tl-now"><span>Heute · ${dfmt(todayISO())}${v.km?` · ${kmf(v.km)}`:""}</span></div>${dmgOpen}${fut||`<p class="note">Keine anstehenden Fristen erkannt.</p>`}</div>`;
@@ -983,6 +1002,7 @@ function termine(v){
   const ds=dues(v);
   return `<div class="panel"><h2>Termine und Fristen <span>aus dem jeweils letzten Beleg berechnet</span></h2>
     <div>${ds.map(d=>dueRow(v,d,true)).join("")||`<p class="note">Noch keine Fristen. Sie entstehen automatisch aus HU-Berichten und Werkstattrechnungen.</p>`}</div>
+    ${(()=>{const dn=doneDues(v);return dn.length?`<details class="donelist"><summary class="note">Erledigte Fristen (${dn.length})</summary>${dn.map(d=>`<div class="due-row"><span class="due-ico">✓</span><div style="min-width:0"><div class="due-t">${esc(d.label)} <span class="due-d">· ${dfmt(d.date)}</span></div><div class="due-d">${d.by?`erledigt durch ${esc(d.by.title||d.by.cat)} vom ${dfmt(d.by.date)}`:`als erledigt markiert am ${dfmt(d.manualDone.date)}`}</div></div><span class="pill ok">erledigt</span><span class="acts">${d.by?`<button class="btn ghost sm" type="button" data-act="open" data-id="${d.by.id}">Beleg</button>`:`<button class="btn ghost sm" type="button" data-act="dueundo" data-key="${esc(calKey(d))}">Rückgängig</button>`}</span></div>`).join("")}</details>`:""})()}
     <div class="row-actions"><button class="btn ghost" type="button" data-act="mnew">+ Termin planen</button>${ds.length?`<button class="btn ghost" type="button" data-act="ics">Alle als Kalenderdatei (.ics)</button>`:""}</div>
     <p class="note">„In Google Kalender“ öffnet einen fertig ausgefüllten Termin, du speicherst ihn dort. Nur Titel und Datum gehen dabei an Google Kalender. Geschätzte Fristen (z. B. HU + 24 Monate) kannst du im Beleg anpassen.</p></div>
   <div id="mform"></div>`;
@@ -1184,7 +1204,7 @@ async function saveReview(){
     await store.write(join(dir,name),file);
     await mutate(a=>{
       const x=a.vehicles.find(y=>y.id===f.vid);if(!x) throw new Error("Fahrzeug nicht gefunden.");
-      const nid=uid();x.docs.push({id:nid,...fields,qr:(reviewCtx.res&&reviewCtx.res.qr)||[],hash:item.hash||"",text:((reviewCtx.res&&reviewCtx.res.text)||"").slice(0,6000),analyzed:todayISO(),file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);setLinks(x,nid,f.links);
+      const nid=uid();x.docs.push({id:nid,...fields,qr:(reviewCtx.res&&reviewCtx.res.qr)||[],hash:item.hash||"",text:((reviewCtx.res&&reviewCtx.res.text)||"").slice(0,6000),analyzed:todayISO(),file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);setLinks(x,nid,f.links);linkFollow(x,nid);
       if(f.km&&(!x.km||f.km>x.km)) x.km=f.km;
     });
     if(item.fromInbox){try{await store.remove(join("Eingang",item.name))}catch(e){toast("Datei im Eingang konnte nicht entfernt werden. Bitte manuell löschen.")}}
@@ -1218,6 +1238,8 @@ function renderLinkRows(ctx,vid){
   const on=others.filter(d=>sel.has(d.id)),off=others.filter(d=>!sel.has(d.id));
   box.innerHTML=on.map(row).join("")+(off.length?`<details><summary>${on.length?"Weitere Belege verknüpfen":"Beleg verknüpfen, z. B. HU-Bericht ↔ Reparatur, Angebot ↔ Rechnung"} (${off.length})</summary><div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">${off.map(row).join("")}</div></details>`:"");
 }
+function huFor(v,d){return v.docs.filter(z=>z.id!==d.id&&z.cat==="HU/AU"&&!isFollowDoc(z)&&z.date<=d.date).sort((a,b)=>b.date.localeCompare(a.date))[0]||null}
+function linkFollow(v,id){const d=v.docs.find(z=>z.id===id);if(!d||!isFollowDoc(d)) return;const hu=huFor(v,d);if(hu&&!linkedIds(v,id).has(hu.id)) setLinks(v,id,[...linkedIds(v,id),hu.id])}
 function setLinks(v,id,sel){
   const d=v.docs.find(z=>z.id===id);if(!d) return;d.links=[...new Set(sel)].filter(x=>x!==id&&v.docs.some(z=>z.id===x));
   for(const o of v.docs){if(o.id===id) continue;const has=(o.links||[]).includes(id);if(d.links.includes(o.id)&&!has) o.links=[...(o.links||[]),id];if(!d.links.includes(o.id)&&has) o.links=o.links.filter(x=>x!==id)}
@@ -1352,6 +1374,8 @@ document.addEventListener("click",async e=>{
     case "analyze": if(!v.docs.length){toast("Noch keine Belege.");return} return analyzeVehicle(v,false);
     case "anastop": anaCancel=true;b.textContent="Wird abgebrochen …";return;
     case "anaapply": b.disabled=true;try{await applyAnalysis()}finally{b.disabled=false}return;
+    case "duedone": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.doneDues=x.doneDues||{};x.doneDues[k]={date:todayISO()}});render();toast("Als erledigt markiert.");return}
+    case "dueundo": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);if(x.doneDues) delete x.doneDues[k]});render();toast("Wieder offen.");return}
     case "aikeysave": LS.set("fa.oaKey",$("#ai_key").value.trim()||null);LS.set("fa.oaModel",$("#ai_model").value.trim()||null);toast("Gespeichert.");b.closest("details").open=false;b.closest(".aibox").outerHTML=aiBox(reviewCtx);return;
     case "aikeydel": LS.set("fa.oaKey",null);toast("Schlüssel entfernt.");b.closest(".aibox").outerHTML=aiBox(reviewCtx);return;
     case "aiscan": {
@@ -1518,6 +1542,10 @@ async function analyzeVehicle(v,force){
   // Duplikate (gleiche Datei)
   const byHash={};for(const d of V2.docs) if(d.hash) (byHash[d.hash]=byHash[d.hash]||[]).push(d);
   for(const g of Object.values(byHash)) if(g.length>1){g.sort((a,b)=>(a.added||a.date).localeCompare(b.added||b.date));for(const d of g.slice(1)) f.push({type:"dup",doc:d.id,keep:g[0].id,on:true})}
+  const dupIds0=new Set(f.filter(x=>x.type==="dup").map(x=>x.doc));
+  // Nachkontrolle / Nachprüfung: als HU/AU einsortieren und mit dem HU-Bericht verknüpfen
+  for(const d of V2.docs){if(dupIds0.has(d.id)||!isFollowDoc(d)) continue;const hu=huFor(V2,d);
+    if(d.cat!=="HU/AU"||(hu&&!linkedIds(V2,d.id).has(hu.id))) f.push({type:"follow",doc:d.id,hu:hu&&hu.id,on:true})}
   // Mängel ohne Schaden
   const hus=V2.docs.filter(d=>d.cat==="HU/AU").sort((a,b)=>a.date.localeCompare(b.date));
   const cand=[];
@@ -1537,6 +1565,7 @@ async function analyzeVehicle(v,force){
     ${errs.length?`<details><summary>${errs.length} Belege nicht lesbar</summary><pre>${esc(errs.join("\n"))}</pre></details>`:""}
     ${f.length?"":`<div class="infobox">Nichts gefunden: keine Duplikate, keine offenen HU-Mängel ohne Schaden, keine neuen Verknüpfungen.</div>`}
     ${sec("Doppelte Belege",f.map((x,i)=>x.type!=="dup"?"":row(i,`<b>${esc(D(x.doc).title||D(x.doc).cat)}</b> (${dfmt(D(x.doc).date)}) ist dieselbe Datei wie der Beleg vom ${dfmt(D(x.keep).date)}<br><span class="due-d">Angehakt: Eintrag entfernen, Datei in _Papierkorb</span>`)).filter(Boolean))}
+    ${sec("HU-Nachkontrolle zuordnen",f.map((x,i)=>{if(x.type!=="follow")return "";const d=D(x.doc),h=x.hu&&D(x.hu);return row(i,`<b>${esc(d.title||d.cat)}</b> vom ${dfmt(d.date)}${d.cat!=="HU/AU"?` · Art ${esc(d.cat)} → HU/AU`:""}${h?` · verknüpfen mit ${esc(h.title||"HU")} vom ${dfmt(h.date)}`:""}<br><span class="due-d">Die Frist „Wiedervorführung/Nachprüfung“ gilt damit als erledigt</span>`)}).filter(Boolean))}
     ${sec("HU-Mängel als Schaden anlegen",f.map((x,i)=>{if(x.type!=="def")return "";const d=D(x.doc),m=d.defects[x.i];return row(i,`<b>${esc(m.text)}</b><br><span class="due-d">${esc(m.sev)} · ${esc(d.workshop||"HU")} vom ${dfmt(d.date)}${x.newer?" · es gibt einen neueren HU-Bericht, vermutlich erledigt":""}</span>`)}).filter(Boolean))}
     ${sec("Reparatur verknüpfen",f.map((x,i)=>{if(x.type!=="link")return "";const d=D(x.doc);return row(i,`<b>${esc(x.title)}</b> → ${esc(d.title||d.cat)} vom ${dfmt(d.date)}${d.cost!==""&&d.cost!=null?" ("+eur(d.cost)+")":""}<br><span class="due-d">Die Rechnung erwähnt diesen Schaden</span>`)}).filter(Boolean))}
     <div class="row-actions">${f.length?`<button class="btn" type="button" data-act="anaapply">Ausgewähltes übernehmen</button>`:""}<button class="btn ghost" type="button" data-act="close">Schließen</button></div>`,true);
@@ -1549,6 +1578,7 @@ async function applyAnalysis(){
     for(const x of sel.filter(x=>x.type==="def")){const d=v.docs.find(z=>z.id===x.doc);const m=d.defects[x.i];const id=uid();map[x.key]=id;
       v.damages.push({id,title:m.text,where:"",date:d.date,km:d.km,desc:`Mangel aus HU-Bericht (${m.sev})${d.workshop?", "+d.workshop:""}.`,status:"offen",sev:m.sev,sourceDocId:d.id,photos:[],added:todayISO()})}
     for(const x of sel.filter(x=>x.type==="link")){const id=map[x.dmg]||x.dmg;const dm=v.damages.find(z=>z.id===id);const d=v.docs.find(z=>z.id===x.doc);if(dm&&d){dm.status="repariert";dm.repairDocId=d.id;dm.fixed=d.date;dm.cost="";dm.reason=""}}
+    for(const x of sel.filter(x=>x.type==="follow")){const d=v.docs.find(z=>z.id===x.doc);if(!d) continue;d.cat="HU/AU";if(x.hu&&v.docs.some(z=>z.id===x.hu)) setLinks(v,d.id,[...linkedIds(v,d.id),x.hu])}
     for(const x of sel.filter(x=>x.type==="dup")){const d=v.docs.find(z=>z.id===x.doc);if(d){drop.push(d.file);v.docs=v.docs.filter(z=>z!==d)}}
   });
   for(const p of drop){try{if(!akte.vehicles.some(v=>v.docs.some(d=>d.file===p))){await store.ensureDir("_Papierkorb");await store.copy(p,join("_Papierkorb",await uniqueName("_Papierkorb",p.split("/").pop())));await store.remove(p)}}catch(e){}}
