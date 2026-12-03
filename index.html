@@ -19,6 +19,7 @@
      und die Google-Anmeldung. -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <style>
 :root{
   --bg:#f3f4f6; --surface:#ffffff; --surface-2:#eef0f4; --line:#d9dde5;
@@ -520,15 +521,53 @@ async function extract(file){
     let text="";
     for(let i=1;i<=pdf.numPages;i++){const c=await (await pdf.getPage(i)).getTextContent();for(const it of c.items) text+=it.str+(it.hasEOL?"\n":" ");text+="\n"}
     const preview=await renderPdfPage(pdf,1,1.4);
-    if(text.replace(/\s/g,"").length>40) return {text,preview,method:"PDF-Text"};
+    const qr=[];for(let i=1;i<=Math.min(pdf.numPages,3);i++) qr.push(...scanQR(await renderPdfPage(pdf,i,2.5)));
+    if(text.replace(/\s/g,"").length>40) return {text,preview,method:"PDF-Text",qr:[...new Set(qr)]};
     let out="";for(let i=1;i<=Math.min(pdf.numPages,4);i++){out+=await ocr(await renderPdfPage(pdf,i,2.2))+"\n"}
-    return {text:out,preview,method:"Texterkennung (Scan-PDF)"};
+    return {text:out,preview,method:"Texterkennung (Scan-PDF)",qr:[...new Set(qr)]};
   }
   if(IMG_EXT.test(ext)||/^image\//.test(file.type)){
     const img=new Image();img.src=URL.createObjectURL(file);await img.decode().catch(()=>{});
-    return {text:await ocr(file),preview:img,method:"Texterkennung (Foto)"};
+    return {text:await ocr(file),preview:img,method:"Texterkennung (Foto)",qr:scanQR(img)};
   }
   throw new Error(`Dateityp .${ext} wird nicht unterstützt. Bitte PDF, JPG oder PNG verwenden.`);
+}
+
+/* ===================== QR-Codes (lokal, jsQR) ===================== */
+function scanQR(src){
+  if(!window.jsQR) return [];
+  const out=[];
+  try{
+    const w0=src.naturalWidth||src.width,h0=src.naturalHeight||src.height;if(!w0||!h0) return out;
+    for(const target of [1800,1000]){
+      const k=Math.min(1,target/Math.max(w0,h0));const c=document.createElement("canvas");c.width=Math.round(w0*k);c.height=Math.round(h0*k);
+      const g=c.getContext("2d",{willReadFrequently:true});g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
+      for(let n=0;n<4;n++){
+        const id=g.getImageData(0,0,c.width,c.height);const r=jsQR(id.data,c.width,c.height,{inversionAttempts:"attemptBoth"});
+        if(!r||!r.data) break;
+        if(!out.includes(r.data)) out.push(r.data);
+        const xs=[r.location.topLeftCorner,r.location.topRightCorner,r.location.bottomLeftCorner,r.location.bottomRightCorner];
+        const x0=Math.min(...xs.map(p=>p.x))-8,y0=Math.min(...xs.map(p=>p.y))-8,x1=Math.max(...xs.map(p=>p.x))+8,y1=Math.max(...xs.map(p=>p.y))+8;
+        g.fillStyle="#fff";g.fillRect(x0,y0,x1-x0,y1-y0);
+      }
+      if(out.length) break;
+    }
+  }catch(e){}
+  return out;
+}
+// GiroCode / EPC-QR (Überweisung): Empfänger, IBAN, Betrag, Verwendungszweck
+function parseEPC(t){const l=String(t).split(/\r?\n/);if(l[0]!=="BCD"||l.length<7)return null;const amt=(l[7]||"").match(/^EUR(\d+(?:\.\d{1,2})?)/);return {name:l[5]||"",iban:l[6]||"",amount:amt?+amt[1]:"",ref:(l[9]||l[10]||"").trim()}}
+function qrInfo(t){
+  const epc=parseEPC(t);if(epc) return {kind:"epc",epc,label:`Überweisungs-QR: ${epc.name}${epc.amount!==""?", "+eur(epc.amount):""}${epc.ref?", "+epc.ref:""}`};
+  if(/^https?:\/\//i.test(t)){let host="";try{host=new URL(t).hostname}catch(e){}return {kind:"url",url:t,host,label:host||t}}
+  return {kind:"text",label:t};
+}
+function qrBlock(list,withNote){
+  if(!list||!list.length) return "";
+  return `<div class="panel qrbox"><h2>QR-Code${list.length>1?"s":""} auf dem Beleg</h2>${list.map(t=>{const q=qrInfo(t);
+    return q.kind==="url"?`<div class="setrow"><span style="min-width:0;overflow-wrap:anywhere"><b>${esc(q.host)}</b><br><span class="file">${esc(t.length>120?t.slice(0,120)+"…":t)}</span></span><a class="btn ghost sm" href="${esc(t)}" target="_blank" rel="noopener noreferrer">Öffnen</a></div>`
+      :`<div class="setrow"><span style="min-width:0;overflow-wrap:anywhere">${esc(q.kind==="epc"?q.label:t.slice(0,400))}</span></div>`}).join("")}
+    ${withNote?`<p class="note">Erkannt auf diesem Gerät. Ein Link wird erst geöffnet, wenn du auf „Öffnen“ tippst. Erst dann erfährt die jeweilige Seite davon.</p>`:""}</div>`;
 }
 
 /* ===================== Auslesen der Felder ===================== */
@@ -953,7 +992,9 @@ async function nextInQueue(){
     openDrawer(`${dhead("Fehler",item.name)}<div class="warnbox">${esc(err.message)}</div><div class="row-actions"><button class="btn" type="button" data-act="qnext">Weiter</button>${file?`<button class="btn ghost" type="button" data-act="qmanual">Ohne Texterkennung erfassen</button>`:""}</div>`);
     reviewCtx={item,file,res:{text:"",preview:null},p:{cat:"Sonstiges",date:todayISO(),next:[],unsure:{}}};return;
   }
-  reviewForm({item,file,res,p:parseDoc(res.text)});
+  const p=parseDoc(res.text);
+  for(const t of (res.qr||[])){const e=parseEPC(t);if(e){if(e.amount!==""&&(p.cost===""||p.unsure.cost)){p.cost=e.amount;delete p.unsure.cost}if(e.name&&(!p.workshop||p.unsure.workshop)){p.workshop=e.name;delete p.unsure.workshop}}}
+  reviewForm({item,file,res,p});
 }
 let reviewCtx=null;
 function reviewForm(ctx){
@@ -963,6 +1004,7 @@ function reviewForm(ctx){
   openDrawer(`${dhead(`${edit?"Beleg bearbeiten":"Datenblatt · bitte prüfen und korrigieren"}${!edit&&queue.length?` · noch ${queue.length} weitere`:""}`,item.name)}
   <div class="review"><div class="pv" id="pv">${res&&res.preview?"":`<p class="note">Keine Vorschau</p>`}</div>
   <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+    ${qrBlock(res&&res.qr||(ctx.doc&&ctx.doc.qr),true)}
     <form class="form" id="dform">
       <label for="d_v">Fahrzeug</label><select id="d_v">${akte.vehicles.filter(x=>!x.archived||x.id===vid).map(x=>`<option value="${x.id}" ${x.id===vid?"selected":""}>${esc(x.name)}${x.plate?" ("+esc(x.plate)+")":""}</option>`).join("")}</select>
       <label for="d_cat">Art</label><select id="d_cat">${CATS.map(c=>`<option ${c===p.cat?"selected":""}>${c}</option>`).join("")}</select>${hint("cat")}
@@ -1030,7 +1072,7 @@ async function saveReview(){
     await store.write(join(dir,name),file);
     await mutate(a=>{
       const x=a.vehicles.find(y=>y.id===f.vid);if(!x) throw new Error("Fahrzeug nicht gefunden.");
-      const nid=uid();x.docs.push({id:nid,...fields,file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);
+      const nid=uid();x.docs.push({id:nid,...fields,qr:(reviewCtx.res&&reviewCtx.res.qr)||[],file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);
       if(f.km&&(!x.km||f.km>x.km)) x.km=f.km;
     });
     if(item.fromInbox){try{await store.remove(join("Eingang",item.name))}catch(e){toast("Datei im Eingang konnte nicht entfernt werden. Bitte manuell löschen.")}}
@@ -1063,6 +1105,7 @@ async function viewDoc(d){
     <div class="facts"><span>${esc(d.workshop)}</span>${d.km?`<span>km <b>${kmf(d.km)}</b></span>`:""}${d.cost!==""&&d.cost!=null?`<span>Betrag <b>${eur(d.cost)}</b></span>`:""}</div>
     ${(()=>{const dm=akte.vehicles.flatMap(x=>x.damages||[]).find(x=>x.repairDocId===d.id);return dm?`<div class="infobox">Reparatur zum Schaden <b>${esc(dm.title)}</b> vom ${dfmt(dm.date)}</div>`:""})()}
     ${(d.defects||[]).length?`<div class="panel"><h2>Mängel und Hinweise <span>${d.defects.length}</span></h2>${d.defects.map(x=>`<div class="setrow"><span>${esc(x.text)}</span><span class="pill ${x.sev==="Hinweis"?"ok":x.sev==="gering"?"warn":"crit"}">${esc(x.sev)}</span></div>`).join("")}</div>`:""}
+    ${qrBlock(d.qr,false)}
     <div class="row-actions" id="vacts"><button class="btn ghost sm" type="button" data-act="dedit" data-id="${d.id}">Bearbeiten</button></div>
     <div class="viewer" id="vw"><div class="spinner">Beleg wird geladen …</div></div>
     <p class="file">${esc(d.file)}</p>`);
