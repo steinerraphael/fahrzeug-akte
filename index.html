@@ -611,7 +611,7 @@ async function aiRead(file){
     next:{type:"array",items:{type:"object",additionalProperties:false,required:["label","date","km"],properties:{label:S,date:{...S,description:"YYYY-MM-DD; bei Monat/Jahr den Monatsletzten"},km:N}}},
     defects:{type:"array",items:{type:"object",additionalProperties:false,required:["text","sev"],properties:{text:{...S,description:"Mangel ohne Code, vollständiger Satz"},sev:{type:"string",enum:["Hinweis","gering","erheblich","gefährlich","verkehrsunsicher"]}}}},
     text:{...S,description:"vollständiger Text des Belegs"}}};
-  const prompt=`Lies diesen deutschen Fahrzeugbeleg (Rechnung, HU-/AU-Bericht, Inspektion, Versicherung …) aus und fülle die Felder. Unbekanntes leer lassen bzw. null. Fällige Termine (nächste HU, nächste Inspektion, nächster Ölwechsel …) in "next". Bei HU-Berichten alle festgestellten Mängel in "defects" (GM=gering, EM=erheblich, GefM=gefährlich, VU=verkehrsunsicher, Hinweise/Empfehlungen=Hinweis). Heute ist ${todayISO()}.`;
+  const prompt=`Lies diesen deutschen Fahrzeugbeleg (Rechnung, HU-/AU-Bericht, Inspektion, Versicherung …) aus und fülle die Felder. Unbekanntes leer lassen bzw. null. Fällige Termine (nächste HU, nächste Inspektion, nächster Ölwechsel …) in "next", jede Art nur einmal (genau eine nächste HU, bei Pkw in der Regel 24 Monate nach der HU). Bei HU-Berichten alle festgestellten Mängel in "defects" (GM=gering, EM=erheblich, GefM=gefährlich, VU=verkehrsunsicher, Hinweise/Empfehlungen=Hinweis). Heute ist ${todayISO()}.`;
   const body={model:aiModel(),input:[{role:"user",content:[{type:"input_text",text:prompt},isPdf?{type:"input_file",filename:file.name||"beleg.pdf",file_data:url}:{type:"input_image",image_url:url,detail:"high"}]}],
     text:{format:{type:"json_schema",name:"beleg",strict:true,schema}}};
   if(/^gpt-5/.test(aiModel())) body.reasoning={effort:"minimal"};
@@ -795,11 +795,30 @@ function parseDoc(text){
 const cur = () => ui.vid===ALL ? null : (V(ui.vid) || null);
 const activeVehicles = () => akte.vehicles.filter(v=>!v.archived);
 function dues(v){
-  const map={};
-  for(const d of v.docs) for(const n of (d.next||[])){if(!n.date)continue;const c=map[n.label];if(!c||d.date>c.from) map[n.label]={label:n.label,date:n.date,km:n.km,from:d.date,src:`${d.cat} vom ${dfmt(d.date)}`}}
+  const map=dueMap(v);
   for(const k of Object.keys(map)){const n=map[k];const r=dueResolvedBy(v,n);if(r) delete map[k]}
   const list=Object.values(map).concat((v.manual||[]).map(m=>({...m,src:m.note?"geplant · "+m.note:"geplant",manual:true})));
   return list.filter(d=>!(v.doneDues&&v.doneDues[calKey(d)])).sort((a,b)=>a.date.localeCompare(b.date));
+}
+/* Fristen je Art zusammenfassen: pro Art zählt der neueste Beleg; nennt ein Beleg dieselbe Art mehrfach
+   (z. B. "Nächste HU" und "nächste HU (vorauss.)"), gilt bei der HU der Wert, der zum 2-Jahres-Rhythmus passt */
+function dueKind(l){l=String(l||"");if(FOLLOW.test(l)) return "follow:"+l.toLowerCase();
+  if(/(^|[^a-zäöü])(hu|hauptuntersuchung)([^a-zäöü]|$)/i.test(l)) return "HU / AU";
+  if(/inspektion|service/i.test(l)) return "Inspektion";if(/ölwechsel|oelwechsel/i.test(l)) return "Ölwechsel";if(/zahnriemen/i.test(l)) return "Zahnriemen + Wasserpumpe";if(/bremsfl/i.test(l)) return "Bremsflüssigkeit";
+  return l.trim().toLowerCase()}
+const monthsBetween=(a,b)=>{const x=new Date(a),y=new Date(b);return (y.getFullYear()-x.getFullYear())*12+(y.getMonth()-x.getMonth())};
+function dueMap(v){
+  const map={};
+  for(const d of v.docs){
+    const byKind={};
+    for(const n of (d.next||[])){if(!n.date)continue;const k=dueKind(n.label);(byKind[k]=byKind[k]||[]).push(n)}
+    for(const [k,arr] of Object.entries(byKind)){
+      let n=arr[0];
+      if(arr.length>1) n=k==="HU / AU"?[...arr].sort((a,b)=>Math.abs(monthsBetween(d.date,a.date)-24)-Math.abs(monthsBetween(d.date,b.date)-24))[0]:[...arr].sort((a,b)=>a.date.localeCompare(b.date))[0];
+      const c=map[k];if(!c||d.date>c.from) map[k]={label:k==="HU / AU"?"HU / AU":n.label,date:n.date,km:n.km,from:d.date,src:`${d.cat} vom ${dfmt(d.date)}`,alts:arr.length>1?arr.filter(x=>x!==n):null};
+    }
+  }
+  return map;
 }
 /* Wiedervorführung / Nachprüfung gilt als erledigt, sobald danach ein HU-Beleg oder ein Nachkontroll-Beleg existiert */
 const FOLLOW=/nachkontroll|nach-?pr[üu]fung|nachuntersuch|wiedervorf[üu]hr|nachschau/i;
@@ -810,8 +829,7 @@ function dueResolvedBy(v,n){
   return v.docs.filter(d=>d.date>n.from&&(d.cat==="HU/AU"||isFollowDoc(d))).sort((a,b)=>a.date.localeCompare(b.date))[0]||null;
 }
 function doneDues(v){
-  const map={};
-  for(const d of v.docs) for(const n of (d.next||[])){if(!n.date)continue;const c=map[n.label];if(!c||d.date>c.from) map[n.label]={label:n.label,date:n.date,km:n.km,from:d.date,src:`${d.cat} vom ${dfmt(d.date)}`}}
+  const map=dueMap(v);
   const out=[];
   for(const n of Object.values(map)){const r=dueResolvedBy(v,n);if(r) out.push({...n,by:r})}
   for(const n of Object.values(map).concat(v.manual||[])){const m=v.doneDues&&v.doneDues[calKey(n)];if(m&&!out.some(x=>calKey(x)===calKey(n))) out.push({...n,manualDone:m})}
