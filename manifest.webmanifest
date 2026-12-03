@@ -1,0 +1,17 @@
+{
+  "name": "Fahrzeug-Akte",
+  "short_name": "Fahrzeug-Akte",
+  "description": "Wartung, Inspektion, HU und Kosten deiner Fahrzeuge. Daten bleiben in deinem Google Drive.",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f3f4f6",
+  "theme_color": "#1d4fa3",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

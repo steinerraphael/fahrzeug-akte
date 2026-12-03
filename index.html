@@ -1,0 +1,1241 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fahrzeug-Akte</title>
+<meta name="description" content="Wartung, Inspektion, HU und Kosten deiner Fahrzeuge. Daten bleiben in deinem Google Drive.">
+<meta name="theme-color" content="#1d4fa3">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Fahrzeug-Akte">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<!-- Fahrzeug-Akte (Web-App). Kein eigener Server: Daten gehen nur zwischen diesem Browser und
+     deinem Google Drive (bzw. lokalem Ordner / diesem Gerät). Texterkennung läuft im Browser.
+     Aus dem Internet geladen werden nur Programmbibliotheken (pdf.js, Tesseract + deutsches Sprachmodell)
+     und die Google-Anmeldung. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js"></script>
+<style>
+:root{
+  --bg:#f3f4f6; --surface:#ffffff; --surface-2:#eef0f4; --line:#d9dde5;
+  --fg:#1a1f2b; --muted:#5d6577; --accent:#1d4fa3; --accent-soft:#e3ebfa; --on-accent:#fff;
+  --ok:#1f7a4a; --ok-bg:#e2f3e9; --warn:#a35a00; --warn-bg:#fcefd9; --crit:#b3261e; --crit-bg:#fbe3e1;
+  --f-display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#11141b; --surface:#191d26; --surface-2:#222734; --line:#2e3443;
+  --fg:#e7eaf0; --muted:#9aa3b5; --accent:#7ea6f0; --accent-soft:#1f2c47; --on-accent:#0e1830;
+  --ok:#6cc896; --ok-bg:#16301f; --warn:#f0b35c; --warn-bg:#3a2a12; --crit:#f08a82; --crit-bg:#3d1a18; color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.5;-webkit-text-size-adjust:100%}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--accent)}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+.topbar{background:var(--surface);border-bottom:1px solid var(--line);padding:calc(8px + var(--sat)) 20px 8px;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:10}
+.brand{font-family:var(--f-display);font-weight:700;font-size:22px;letter-spacing:.02em}
+.folder{font-size:13px;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
+.lock{font-size:12px;background:var(--ok-bg);color:var(--ok);padding:2px 8px;border-radius:999px;font-weight:600;white-space:nowrap}
+.authbar{background:var(--warn-bg);padding:8px 20px;display:flex;gap:10px 16px;flex-wrap:wrap;align-items:center;justify-content:space-between;font-size:14px}
+.app{display:grid;grid-template-columns:250px 1fr;min-height:calc(100vh - 52px)}
+.side{background:var(--surface);border-right:1px solid var(--line);padding:18px 16px;display:flex;flex-direction:column;gap:10px}
+.label{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600}
+.vbtn{display:flex;flex-direction:column;gap:6px;align-items:flex-start;text-align:left;background:transparent;border:1px solid var(--line);border-radius:8px;padding:10px 12px;width:100%}
+.vbtn[aria-current="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.vbtn .vname{font-weight:600;font-size:14px}.vbtn .vmeta{font-size:12px;color:var(--muted)}
+.vbtn.all .vname{font-family:var(--f-display);font-size:18px}
+.addv{border:1px dashed var(--line);background:transparent;border-radius:8px;padding:10px 12px;color:var(--muted);text-align:left;width:100%}
+.linkbtn{background:none;border:0;color:var(--muted);font-size:13px;padding:4px 0;text-align:left;text-decoration:underline}
+.plate{display:inline-flex;align-items:stretch;border:2px solid #111;border-radius:5px;background:#fff;color:#111;font-family:var(--f-display);font-weight:600;line-height:1;overflow:hidden;align-self:flex-start}
+.plate .eu{background:#1d3f99;color:#fff;font-size:.45em;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding:3px 4px;gap:2px}
+.plate .eu i{font-style:normal;color:#ffcc00;font-size:1.1em;line-height:1}
+.plate .num{padding:4px 10px;letter-spacing:.06em;white-space:nowrap}
+.plate.sm{font-size:18px}.plate.lg{font-size:32px}.plate.xs{font-size:14px}
+.main{padding:22px 20px 96px;min-width:0}
+.wrap{max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+.head{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:flex-end;justify-content:space-between}
+.head h1{font-family:var(--f-display);font-weight:700;font-size:32px;line-height:1.05;margin:0;overflow-wrap:anywhere}
+.archtag{font-size:12px;font-weight:600;background:var(--surface-2);color:var(--muted);padding:2px 8px;border-radius:999px;align-self:flex-start}
+.facts{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:var(--muted)}
+.facts b{color:var(--fg);font-weight:500;font-variant-numeric:tabular-nums}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.tab{background:none;border:0;border-bottom:2px solid transparent;padding:10px 14px;color:var(--muted);font-weight:500;white-space:nowrap}
+.tab[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--accent)}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.kpi .v{font-family:var(--f-display);font-size:28px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.1}
+.kpi .s{font-size:12px;color:var(--muted)}
+.grid2{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;align-items:start}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.panel h2{font-size:15px;margin:0;font-weight:600;display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.panel h2 span{font-weight:400;font-size:12px;color:var(--muted)}
+.due-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.due-row:first-child{border-top:0}
+.due-ico{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-family:var(--f-display);font-weight:700;font-size:13px;color:#222}
+.due-ico.box{border-radius:6px;background:var(--surface-2);color:var(--fg)}
+.due-t{font-weight:500;font-size:14px}
+.due-d{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pill{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap}
+.pill.ok{background:var(--ok-bg);color:var(--ok)}.pill.warn{background:var(--warn-bg);color:var(--warn)}.pill.crit{background:var(--crit-bg);color:var(--crit)}
+.acts{display:flex;gap:6px;flex-wrap:wrap}
+.bars{display:flex;flex-direction:column;gap:10px}
+.bar-row{display:grid;grid-template-columns:110px 1fr 84px;gap:10px;align-items:center;font-size:13px}
+.bar-track{height:10px;background:var(--surface-2);border-radius:3px;overflow:hidden}
+.bar-fill{height:100%;background:var(--accent);border-radius:3px}
+.amt{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.years{display:flex;align-items:flex-end;gap:8px;height:120px}
+.ycol{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end;min-width:0}
+.ycol .b{width:100%;max-width:38px;background:var(--accent);border-radius:3px 3px 0 0;opacity:.85}
+.ycol .yl,.ycol .yv{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.kmchart{width:100%;height:auto;display:block}
+.kmchart text{fill:var(--muted);font-size:11px;font-family:var(--f-body)}
+.tl{display:flex;flex-direction:column;position:relative;padding-left:22px}
+.tl::before{content:"";position:absolute;left:6px;top:6px;bottom:6px;width:2px;background:var(--line)}
+.tl-item{position:relative;padding:8px 0 12px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;text-align:left;background:none;border:0;width:100%;border-radius:6px}
+.tl-item:hover{background:var(--surface-2)}
+.tl-item::before{content:"";position:absolute;left:-21px;top:14px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid var(--accent)}
+.tl-item.hu::before{border-color:var(--ok)}
+.tl-item>.pill{align-self:start}
+.tl-item.fut::before{border-style:dashed;background:var(--surface)}
+.tl-item.fut.warn::before{border-color:var(--warn)}.tl-item.fut.crit::before{border-color:var(--crit);background:var(--crit-bg)}.tl-item.fut.ok::before{border-color:var(--muted)}
+.tl-now{position:relative;margin:6px 0 6px -22px;padding:6px 0 6px 22px;border-top:2px solid var(--accent);font-size:12px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:.06em}
+.tl-now::before{content:"";position:absolute;left:1px;top:-7px;width:12px;height:12px;border-radius:50%;background:var(--accent)}
+.tl-date{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;grid-column:1/-1}
+.tl-meta{font-size:13px;color:var(--muted)}
+.cat{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:4px;background:var(--surface-2);color:var(--muted);margin-right:6px}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:20px;display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;background:var(--surface)}
+.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop p{margin:0;color:var(--muted);font-size:13px}
+.drop strong{display:block;font-size:15px}
+.inbox{background:var(--warn-bg);color:var(--fg);border-radius:8px;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
+.btn{background:var(--accent);color:var(--on-accent);border:0;border-radius:6px;padding:8px 14px;font-weight:600;font-size:14px;text-decoration:none;display:inline-flex;align-items:center;gap:6px;justify-content:center}
+.btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+.btn.sm{padding:4px 10px;font-size:13px;font-weight:500}
+.btn.danger{background:transparent;color:var(--crit);border:1px solid var(--crit)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn svg{width:18px;height:18px;flex:none}
+.chip{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 12px;font-size:13px}
+.chip[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.filters{display:flex;flex-wrap:wrap;gap:6px}
+.tablewrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+table{width:100%;border-collapse:collapse;font-size:14px;min-width:760px}
+th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600;padding:10px 12px;border-bottom:1px solid var(--line)}
+td{padding:9px 12px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;vertical-align:top}
+tr:last-child td{border-bottom:0}
+td.num,th.num{text-align:right}
+.file{font-family:var(--f-mono);font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.cards{display:none;flex-direction:column;gap:8px}
+.dcard{display:flex;flex-direction:column;gap:2px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px;width:100%}
+.dcard .top{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.note{font-size:12px;color:var(--muted);margin:0}
+.empty{text-align:center;padding:40px 16px;color:var(--muted);display:flex;flex-direction:column;gap:12px;align-items:center}
+.empty h2{color:var(--fg);font-family:var(--f-display);font-size:28px;margin:0}
+.overlay{position:fixed;inset:0;background:rgba(10,14,22,.5);display:flex;justify-content:flex-end;z-index:20}
+.drawer{background:var(--surface);width:min(1000px,100%);height:100%;overflow-y:auto;padding:calc(22px + var(--sat)) 22px calc(32px + var(--sab));display:flex;flex-direction:column;gap:14px;border-left:1px solid var(--line);-webkit-overflow-scrolling:touch}
+.drawer.narrow{width:min(560px,100%)}
+.drawer h3{margin:0;font-family:var(--f-display);font-size:26px;font-weight:600;line-height:1.1;overflow-wrap:anywhere}
+.dhead{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.xbtn{background:var(--surface-2);border:0;border-radius:50%;width:36px;height:36px;font-size:20px;line-height:1;flex:none;color:var(--fg)}
+.review{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
+.pv{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:8px;max-height:75vh;overflow:auto}
+.pv img,.pv canvas{max-width:100%;display:block;margin:0 auto 8px;height:auto}
+.viewer{display:flex;flex-direction:column;gap:10px;background:var(--surface-2);border-radius:6px;padding:8px}
+.viewer img,.viewer canvas{max-width:100%;height:auto;display:block;margin:0 auto;background:#fff}
+.form{display:grid;grid-template-columns:130px minmax(0,1fr);gap:10px 12px;align-items:center}
+.form label{font-size:13px;color:var(--muted)}
+.form input,.form select,.form textarea{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);min-height:36px}
+.form input[type=checkbox]{width:auto;min-height:0}
+.form .hint{grid-column:2;font-size:12px;color:var(--warn);margin-top:-6px}
+.nextrows{display:flex;flex-direction:column;gap:6px;grid-column:1/-1}
+.nextrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.9fr) auto;gap:6px}
+.nextrow input{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);width:100%;min-height:36px}
+details summary{cursor:pointer;font-size:13px;color:var(--muted)}
+details pre{white-space:pre-wrap;font-family:var(--f-mono);font-size:11.5px;background:var(--surface-2);padding:10px;border-radius:6px;max-height:260px;overflow:auto}
+.row-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.prog{height:6px;background:var(--surface-2);border-radius:3px;overflow:hidden}
+.prog div{height:100%;background:var(--accent);width:0;transition:width .2s}
+.spinner{display:flex;gap:10px;align-items:center;color:var(--muted);font-size:14px}
+.spinner::before{content:"";width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spinner::before{animation:none}}
+.toast{position:fixed;bottom:calc(20px + var(--sab));left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:6px;font-size:14px;z-index:40;max-width:90vw}
+.setrow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.switch{width:40px;height:22px;border-radius:999px;border:0;background:var(--line);position:relative;flex:none;padding:0}
+.switch span{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--surface);transition:left .15s}
+.switch[aria-checked="true"]{background:var(--accent)}
+.switch[aria-checked="true"] span{left:21px}
+.welcome{max-width:640px;margin:0 auto;padding:calc(40px + var(--sat)) 20px calc(40px + var(--sab));display:flex;flex-direction:column;gap:16px}
+.welcome h1{font-family:var(--f-display);font-size:40px;margin:0}
+.welcome ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+.choice{display:flex;flex-direction:column;gap:10px}
+.choice .opt{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.choice .opt.main{border-color:var(--accent)}
+.choice .opt b{font-size:15px}
+.warnbox{background:var(--crit-bg);color:var(--crit);padding:12px 16px;border-radius:8px;overflow-wrap:anywhere}
+.infobox{background:var(--accent-soft);padding:12px 16px;border-radius:8px;font-size:14px}
+.sharelink{font-family:var(--f-mono);font-size:12px;background:var(--surface-2);padding:8px 10px;border-radius:6px;overflow-wrap:anywhere;user-select:all}
+.fab{display:none;position:fixed;right:18px;bottom:calc(18px + var(--sab));width:60px;height:60px;border-radius:50%;border:0;background:var(--accent);color:var(--on-accent);box-shadow:0 4px 14px rgba(0,0,0,.25);z-index:15;place-items:center}
+.fab svg{width:28px;height:28px}
+.dlist{display:flex;flex-direction:column;gap:8px}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px}
+.thumb{position:relative;width:96px;height:96px;border-radius:6px;overflow:hidden;border:1px solid var(--line);background:var(--surface-2);padding:0;display:block}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb .rm{position:absolute;top:4px;right:4px;width:26px;height:26px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:16px;line-height:1}
+.form textarea{resize:vertical}
+.sumframe{width:100%;height:70vh;border:1px solid var(--line);border-radius:6px;background:#fff}
+
+@media (max-width:900px){
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid2{grid-template-columns:1fr}
+}
+@media (max-width:820px){
+  .app{grid-template-columns:1fr;min-height:0}
+  .side{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px 16px;gap:8px;scrollbar-width:none}
+  .side>.label{display:none}
+  .vbtn,.addv{width:auto;min-width:170px;flex:none;padding:8px 10px}
+  .vbtn .vmeta{display:none}
+  .addv{min-width:auto;white-space:nowrap}
+  .linkbtn{white-space:nowrap;flex:none}
+  .review{grid-template-columns:1fr}
+  .pv{max-height:38vh}
+  .fab{display:grid}
+  .head .row-actions{display:none}
+}
+@media (max-width:700px){
+  .tablewrap{display:none}
+  .cards{display:flex}
+}
+@media (max-width:600px){
+  body{font-size:16px}
+  .topbar{padding-left:16px;padding-right:16px}
+  .brand{font-size:20px}
+  .main{padding:16px 16px calc(100px + var(--sab))}
+  .head h1{font-size:28px}.plate.lg{font-size:26px}
+  .kpi{padding:12px}.kpi .v{font-size:24px}
+  .due-row{grid-template-columns:auto minmax(0,1fr)}
+  .due-row>.pill,.due-row>.acts{grid-column:2;justify-self:start}
+  .bar-row{grid-template-columns:90px 1fr 72px}
+  .drawer{padding:calc(16px + var(--sat)) 16px calc(24px + var(--sab))}
+  .form{grid-template-columns:1fr;gap:4px}
+  .form label{margin-top:8px}
+  .form .hint{grid-column:1;margin-top:0}
+  .form input,.form select{font-size:16px;min-height:42px}
+  .nextrow{grid-template-columns:1fr 1fr auto}
+  .nextrow .n_l{grid-column:1/-1}
+  .nextrow input{font-size:16px}
+  .btn{min-height:40px}
+  .btn.sm{min-height:34px}
+  .welcome h1{font-size:34px}
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="layer"></div>
+<script>
+"use strict";
+/* ===================== Einstellungen ===================== */
+// Google-OAuth-Client-ID: hier eintragen ODER beim ersten Start in der App.
+const CONFIG = { googleClientId: "" };
+const APP_VERSION = 2;
+const SCOPE = "https://www.googleapis.com/auth/drive";
+const GAPI = "https://www.googleapis.com/drive/v3", GUP = "https://www.googleapis.com/upload/drive/v3";
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+const CATS = ["HU/AU","Inspektion","Wartung","Reparatur","Reifen","Zulassung","Kauf/Verkauf","Versicherung","Steuer","Sonstiges"];
+const IMG_EXT = /^(jpe?g|png|webp|bmp|gif|heic|heif)$/i;
+const PDFJS_WORKER = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+const HU_CYCLE = ["#f4a6c8","#7fc77a","#f6a04d","#6fa3e0","#f2dd55","#a77b52"]; // 2025 rosa, 2026 grün, ...
+const huColor = y => HU_CYCLE[((y-2025)%6+6)%6];
+const ALL = "__all";
+
+const LS = {get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
+const clientId = () => (LS.get("fa.clientId") || CONFIG.googleClientId || "").trim();
+const driveFolderName = () => LS.get("fa.folder") || "Fahrzeug-Akte";
+
+let store = null;            // Speicher-Backend (Drive, lokaler Ordner oder dieses Gerät)
+let akte = null;             // Inhalt von akte.json
+let backupDone = false;
+let inboxFiles = [];         // [Dateiname]
+let authNeeded = false;
+const ui = {vid:null, tab:"uebersicht", filter:"Alle", showArchive:false};
+const SALE = {cats:{"HU/AU":true,"Inspektion":true,"Wartung":true,"Reparatur":true,"Reifen":true,"Zulassung":true,"Kauf/Verkauf":false,"Versicherung":false,"Steuer":false,"Sonstiges":false}, prices:true};
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const todayISO = () => {const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const eur = n => (n==null||n==="")?"–":Number(n).toLocaleString("de-DE",{style:"currency",currency:"EUR"});
+const eur0 = n => Number(n||0).toLocaleString("de-DE",{style:"currency",currency:"EUR",maximumFractionDigits:0});
+const kmf = n => (n==null||n==="")?"–":Number(n).toLocaleString("de-DE")+" km";
+const dfmt = s => s ? new Date(s+"T00:00:00").toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit",year:"numeric"}) : "–";
+const mfmt = s => s ? new Date(s+"T00:00:00").toLocaleDateString("de-DE",{month:"2-digit",year:"numeric"}) : "–";
+const uid = () => Math.random().toString(36).slice(2,10);
+const sanitize = s => String(s||"").normalize("NFC").replace(/[\\/:*?"<>|]+/g,"-").replace(/\s+/g," ").trim().slice(0,40) || "Fahrzeug";
+const vFolder = v => v.folder || sanitize(v.plate || v.name);
+const splitPath = p => {const a=String(p).split("/").filter(Boolean);const n=a.pop()||"";return [a.join("/"),n]};
+const join = (a,b) => a ? a+"/"+b : b;
+const isMobile = () => matchMedia("(pointer:coarse)").matches;
+const ICON = {
+  cam:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
+  file:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/></svg>`
+};
+
+function toast(msg){document.querySelectorAll(".toast").forEach(t=>t.remove());const t=document.createElement("div");t.className="toast";t.setAttribute("role","status");t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3600)}
+
+/* ===================== Speicher: gemeinsame Hilfen ===================== */
+function idbOpen(name,stores){return new Promise((res,rej)=>{const r=indexedDB.open(name,1);r.onupgradeneeded=()=>stores.forEach(s=>r.result.createObjectStore(s));r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function kvGet(k){try{const db=await idbOpen("fahrzeug-akte",["kv"]);return await new Promise(res=>{const q=db.transaction("kv").objectStore("kv").get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(null)})}catch(e){return null}}
+async function kvSet(k,v){try{const db=await idbOpen("fahrzeug-akte",["kv"]);await new Promise(res=>{const t=db.transaction("kv","readwrite");t.objectStore("kv").put(v,k);t.oncomplete=res;t.onerror=res})}catch(e){}}
+async function uniqueName(dir,name){const i=name.lastIndexOf(".");const base=i>0?name.slice(0,i):name, ext=i>0?name.slice(i):"";let n=name,k=2;while(await store.exists(join(dir,n))) n=`${base}_${k++}${ext}`;return n}
+const toBlob = d => d instanceof Blob ? d : new Blob([d],{type:"application/json"});
+
+/* ---------- 1) Lokaler Ordner (PC, Chrome/Edge) ---------- */
+function localStore(root){
+  const dir=async(path,create)=>{let d=root;for(const p of String(path).split("/").filter(Boolean)) d=await d.getDirectoryHandle(p,{create});return d};
+  const s={kind:"local",label:root.name,tag:"lokaler Ordner",root,
+    async readText(path){const [d,n]=splitPath(path);try{return await (await (await (await dir(d,false)).getFileHandle(n)).getFile()).text()}catch(e){if(e.name==="NotFoundError"||e.name==="TypeError")return null;throw e}},
+    async write(path,data){const [d,n]=splitPath(path);const fh=await (await dir(d,true)).getFileHandle(n,{create:true});const w=await fh.createWritable();await w.write(data);await w.close()},
+    async ensureDir(path){await dir(path,true)},
+    async dirExists(path){try{await dir(path,false);return true}catch(e){return false}},
+    async list(path){const out=[];try{const d=await dir(path,false);for await(const [name,h] of d.entries()) if(h.kind==="file"&&!name.startsWith(".")) out.push(name)}catch(e){}return out.sort()},
+    async getFile(path){const [d,n]=splitPath(path);return (await (await dir(d,false)).getFileHandle(n)).getFile()},
+    async exists(path){try{await s.getFile(path);return true}catch(e){return false}},
+    async remove(path){const [d,n]=splitPath(path);await (await dir(d,false)).removeEntry(n)},
+    async copy(src,dst){await s.write(dst,await s.getFile(src))}
+  };
+  return s;
+}
+
+/* ---------- 2) Nur dieses Gerät (IndexedDB, ohne Google) ---------- */
+function deviceStore(){
+  const tx=(mode,fn)=>idbOpen("fahrzeug-akte-geraet",["f"]).then(db=>new Promise((res,rej)=>{const t=db.transaction("f",mode);const r=fn(t.objectStore("f"));t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error||new Error("Speicher voll?"))}));
+  const get=p=>tx("readonly",st=>st.get(p));
+  const s={kind:"device",label:"dieses Gerät",tag:"nur dieses Gerät",
+    async readText(p){const v=await get(p);return v&&v.blob?await v.blob.text():null},
+    async write(p,data){const blob=toBlob(data);const parts=p.split("/");await tx("readwrite",st=>{for(let i=1;i<parts.length;i++) st.put({dir:true},parts.slice(0,i).join("/"));return st.put({blob},p)})},
+    async ensureDir(p){await tx("readwrite",st=>st.put({dir:true},p))},
+    async dirExists(p){const v=await get(p);return !!(v&&v.dir)},
+    async list(p){const keys=await tx("readonly",st=>st.getAllKeys());const pre=p+"/";const out=[];for(const k of keys){if(String(k).startsWith(pre)&&!String(k).slice(pre.length).includes("/")){const v=await get(k);if(v&&v.blob)out.push(String(k).slice(pre.length))}}return out.sort()},
+    async getFile(p){const v=await get(p);if(!v||!v.blob)throw new Error("Datei nicht gefunden: "+p);return new File([v.blob],splitPath(p)[1],{type:v.blob.type})},
+    async exists(p){const v=await get(p);return !!(v&&v.blob)},
+    async remove(p){await tx("readwrite",st=>st.delete(p))},
+    async copy(a,b){await s.write(b,await s.getFile(a))}
+  };
+  return s;
+}
+
+/* ---------- 3) Google Drive (Handy + PC) ---------- */
+let gToken=null, gExp=0;
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement("script");s.src=src;s.async=true;s.onload=res;s.onerror=()=>rej(new Error("Google-Anmeldung konnte nicht geladen werden. Internetverbindung prüfen."));document.head.appendChild(s)})}
+let gisLoading=null;
+function preloadGIS(){if(!gisLoading&&!(window.google&&google.accounts&&google.accounts.oauth2)) gisLoading=loadScript("https://accounts.google.com/gsi/client").catch(e=>{gisLoading=null;throw e});return gisLoading||Promise.resolve()}
+function storedToken(){if(gToken&&Date.now()<gExp-60000)return gToken;try{const st=JSON.parse(LS.get("fa.tok")||"null");if(st&&Date.now()<st.exp-60000){gToken=st.t;gExp=st.exp;return gToken}}catch(e){}return null}
+function requestToken(){
+  // muss möglichst direkt aus einem Tipp/Klick heraus aufgerufen werden (Popup)
+  return new Promise((res,rej)=>{
+    const go=()=>{try{
+      const tc=google.accounts.oauth2.initTokenClient({client_id:clientId(),scope:SCOPE,
+        callback:r=>{if(r.error){rej(new Error("Google-Anmeldung abgelehnt ("+r.error+")."));return}
+          gToken=r.access_token;gExp=Date.now()+Number(r.expires_in||3600)*1000;LS.set("fa.tok",JSON.stringify({t:gToken,exp:gExp}));LS.set("fa.authed","1");authNeeded=false;res(gToken)},
+        error_callback:e=>rej(new Error(e&&e.type==="popup_closed"?"Anmeldefenster wurde geschlossen.":e&&e.type==="popup_failed_to_open"?"Anmeldefenster wurde blockiert. Bitte Pop-ups für diese Seite erlauben und erneut tippen.":"Google-Anmeldung fehlgeschlagen."))});
+      tc.requestAccessToken({prompt:LS.get("fa.authed")?"":"consent"});
+    }catch(e){rej(e)}};
+    if(window.google&&google.accounts&&google.accounts.oauth2) go(); else preloadGIS().then(go,rej);
+  });
+}
+function needAuth(){if(!authNeeded){authNeeded=true;if(store&&akte)render()}}
+async function gfetch(url,opt={}){
+  const t=storedToken();
+  if(!t){needAuth();throw new Error("Google-Anmeldung abgelaufen. Oben auf „Neu verbinden“ tippen und erneut versuchen.")}
+  const r=await fetch(url,{...opt,headers:{...(opt.headers||{}),Authorization:"Bearer "+t}});
+  if(r.status===401){gToken=null;LS.set("fa.tok",null);needAuth();throw new Error("Google-Anmeldung abgelaufen. Oben auf „Neu verbinden“ tippen und erneut versuchen.")}
+  if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}throw new Error(`Google Drive (${r.status}) ${m}`.trim())}
+  return r;
+}
+const qesc = s => String(s).replace(/\\/g,"\\\\").replace(/'/g,"\\'");
+async function gList(q,fields="files(id,name,mimeType)",pageSize=1000){
+  const out=[];let pageToken="";
+  do{const p=new URLSearchParams({q,fields:"nextPageToken,"+fields,pageSize:String(pageSize),spaces:"drive"});if(pageToken)p.set("pageToken",pageToken);
+    const j=await (await gfetch(GAPI+"/files?"+p)).json();out.push(...(j.files||[]));pageToken=j.nextPageToken||""}while(pageToken);
+  return out;
+}
+function driveStore(rootId,rootName){
+  const dirs=new Map([["",rootId]]);
+  async function childDir(pid,name){return (await gList(`'${pid}' in parents and name='${qesc(name)}' and mimeType='${FOLDER_MIME}' and trashed=false`,"files(id)",5))[0]||null}
+  async function childFile(pid,name){return (await gList(`'${pid}' in parents and name='${qesc(name)}' and mimeType!='${FOLDER_MIME}' and trashed=false`,"files(id,mimeType)",5))[0]||null}
+  async function dirId(path,create){
+    path=String(path).split("/").filter(Boolean).join("/");
+    if(dirs.has(path)) return dirs.get(path);
+    const [p,n]=splitPath(path);const pid=await dirId(p,create);if(!pid) return null;
+    let f=await childDir(pid,n);
+    if(!f){if(!create) return null;f=await (await gfetch(GAPI+"/files?fields=id",{method:"POST",headers:{"Content-Type":"application/json; charset=UTF-8"},body:JSON.stringify({name:n,mimeType:FOLDER_MIME,parents:[pid]})})).json()}
+    dirs.set(path,f.id);return f.id;
+  }
+  async function fileId(path){const [d,n]=splitPath(path);const pid=await dirId(d,false);if(!pid)return null;const f=await childFile(pid,n);return f?f.id:null}
+  async function upload(id,meta,blob){
+    const type=blob.type||"application/octet-stream";
+    if(blob.size<4.5*1024*1024){
+      if(id) return gfetch(`${GUP}/files/${id}?uploadType=media&fields=id`,{method:"PATCH",headers:{"Content-Type":type},body:blob});
+      const b="fa_"+uid()+uid();
+      const body=new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${type}\r\n\r\n`,blob,`\r\n--${b}--`]);
+      return gfetch(`${GUP}/files?uploadType=multipart&fields=id`,{method:"POST",headers:{"Content-Type":`multipart/related; boundary=${b}`},body});
+    }
+    const r=await gfetch(`${GUP}/files${id?"/"+id:""}?uploadType=resumable&fields=id`,{method:id?"PATCH":"POST",headers:{"Content-Type":"application/json; charset=UTF-8","X-Upload-Content-Type":type},body:JSON.stringify(id?{}:meta)});
+    const loc=r.headers.get("Location");if(!loc) throw new Error("Upload zu Google Drive nicht möglich.");
+    return gfetch(loc,{method:"PUT",headers:{"Content-Type":type},body:blob});
+  }
+  const s={kind:"drive",label:rootName,tag:"Google Drive",rootId,
+    async readText(p){const id=await fileId(p);if(!id)return null;return (await gfetch(`${GAPI}/files/${id}?alt=media`)).text()},
+    async write(p,data){const blob=toBlob(data);const [d,n]=splitPath(p);const pid=await dirId(d,true);const id=await fileId(p);await upload(id,{name:n,parents:[pid]},blob)},
+    async ensureDir(p){await dirId(p,true)},
+    async dirExists(p){return !!(await dirId(p,false))},
+    async list(p){const pid=await dirId(p,false);if(!pid)return [];return (await gList(`'${pid}' in parents and mimeType!='${FOLDER_MIME}' and trashed=false`)).filter(f=>!/^application\/vnd\.google-apps\./.test(f.mimeType)&&!f.name.startsWith(".")).map(f=>f.name).sort()},
+    async getFile(p){const id=await fileId(p);if(!id)throw new Error("Datei nicht gefunden: "+p);const blob=await (await gfetch(`${GAPI}/files/${id}?alt=media`)).blob();return new File([blob],splitPath(p)[1],{type:blob.type})},
+    async exists(p){return !!(await fileId(p))},
+    async remove(p){const id=await fileId(p);if(id) await gfetch(`${GAPI}/files/${id}?fields=id`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({trashed:true})})},
+    async copy(a,b){const id=await fileId(a);if(!id)throw new Error("Datei nicht gefunden: "+a);const [d,n]=splitPath(b);const pid=await dirId(d,true);await gfetch(`${GAPI}/files/${id}/copy?fields=id`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:n,parents:[pid]})})},
+    async fileLink(p){const id=await fileId(p);return id?`https://drive.google.com/file/d/${id}/view`:null},
+    async folderLink(p){const id=await dirId(p,false);return id?`https://drive.google.com/drive/folders/${id}`:null},
+    async shareFolder(p){const id=await dirId(p,false);if(!id)throw new Error("Ordner nicht gefunden.");await gfetch(`${GAPI}/files/${id}/permissions?fields=id`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({role:"reader",type:"anyone"})});return `https://drive.google.com/drive/folders/${id}?usp=sharing`}
+  };
+  return s;
+}
+async function connectDrive(){
+  if(!clientId()){renderWelcome("Bitte zuerst die Google-Client-ID eintragen (siehe Anleitung).");return}
+  if(!storedToken()) await requestToken();
+  showBusy("Verbinde mit Google Drive …");
+  const name=driveFolderName();
+  const root=await (await gfetch(GAPI+"/files/root?fields=id")).json();
+  const found=await gList(`name='${qesc(name)}' and mimeType='${FOLDER_MIME}' and trashed=false`,"files(id,name,parents)",50);
+  let f=found.find(x=>(x.parents||[]).includes(root.id))||found[0];
+  if(!f) f=await (await gfetch(GAPI+"/files?fields=id,name",{method:"POST",headers:{"Content-Type":"application/json; charset=UTF-8"},body:JSON.stringify({name,mimeType:FOLDER_MIME,parents:[root.id]})})).json();
+  LS.set("fa.mode","drive");
+  await openStore(driveStore(f.id,name));
+}
+
+/* ===================== Akte laden / speichern ===================== */
+function emptyAkte(){return {version:APP_VERSION,created:todayISO(),vehicles:[]}}
+async function loadAkte(){
+  const txt=await store.readText("akte.json");
+  if(txt==null) return emptyAkte();
+  let data;
+  try{data=JSON.parse(txt)}catch(e){throw new Error("akte.json konnte nicht gelesen werden ("+e.message+"). Die Datei wurde nicht verändert. Stelle notfalls akte.backup.json wieder her.")}
+  if(!data||!Array.isArray(data.vehicles)) throw new Error("akte.json hat ein unbekanntes Format. Die Datei wurde nicht verändert.");
+  data.vehicles.forEach(v=>{v.id=v.id||uid();v.docs=v.docs||[];v.manual=v.manual||[];v.cal=v.cal||{};v.damages=v.damages||[]});
+  return data;
+}
+// Änderungen immer über mutate(): lädt vorher den aktuellen Stand (anderes Gerät?) und speichert danach.
+async function mutate(fn){
+  const fresh=await loadAkte();
+  if((fresh.updated||"")!==(akte.updated||"")){akte=fresh;toast("Akte wurde auf einem anderen Gerät geändert und neu geladen.")}
+  if(!backupDone){const t=await store.readText("akte.json");if(t!=null) await store.write("akte.backup.json",new Blob([t],{type:"application/json"}));backupDone=true}
+  const r=fn(akte);
+  akte.version=APP_VERSION;akte.updated=new Date().toISOString();
+  await store.write("akte.json",new Blob([JSON.stringify(akte,null,2)],{type:"application/json"}));
+  return r;
+}
+const V = id => akte.vehicles.find(x=>x.id===id);
+async function scanInbox(){try{inboxFiles=await store.list("Eingang")}catch(e){inboxFiles=[]}}
+async function openStore(s){
+  store=s;backupDone=false;
+  try{akte=await loadAkte();await store.ensureDir("Eingang");await scanInbox()}
+  catch(e){store=null;akte=null;renderWelcome(e.message);return}
+  if(!V(ui.vid)) ui.vid=defaultVid();
+  closeDrawer();render();
+}
+function defaultVid(){const act=akte.vehicles.filter(v=>!v.archived);return act.length>1?ALL:(act[0]||akte.vehicles[0]||{}).id||null}
+async function refresh(){
+  if(!store||!akte||$("#ov")) return;
+  try{const fresh=await loadAkte();const n=inboxFiles.length;await scanInbox();
+    if((fresh.updated||"")!==(akte.updated||"")||n!==inboxFiles.length){akte=fresh;if(!V(ui.vid)&&ui.vid!==ALL)ui.vid=defaultVid();render()}}catch(e){}
+}
+
+/* lokale Ordner / dieses Gerät */
+async function pickFolder(){
+  try{const h=await window.showDirectoryPicker({id:"fahrzeug-akte",mode:"readwrite"});await kvSet("root",h);LS.set("fa.mode","local");await openStore(localStore(h))}
+  catch(e){if(e.name!=="AbortError") toast("Ordner konnte nicht geöffnet werden: "+e.message)}
+}
+async function reopenLocal(){
+  const h=await kvGet("root");if(!h) return pickFolder();
+  try{const p=await h.requestPermission({mode:"readwrite"});if(p==="granted"){LS.set("fa.mode","local");return openStore(localStore(h))}}catch(e){}
+  pickFolder();
+}
+async function openDevice(){
+  try{if(navigator.storage&&navigator.storage.persist) await navigator.storage.persist()}catch(e){}
+  LS.set("fa.mode","device");await openStore(deviceStore());
+}
+
+/* ===================== Bilder vorbereiten ===================== */
+// Handyfotos verkleinern (schnellere Texterkennung, weniger Speicher in Drive), HEIC → JPG
+async function prepImage(file){
+  const ext=(file.name.split(".").pop()||"").toLowerCase();
+  if(!(/^image\//.test(file.type)||IMG_EXT.test(ext))||/gif/i.test(ext)) return file;
+  const heic=/heic|heif/i.test(ext+file.type);
+  if(file.size<1.2*1024*1024&&!heic) return file;
+  try{
+    let src;
+    try{src=await createImageBitmap(file)}catch(e){const img=new Image();img.src=URL.createObjectURL(file);await img.decode();src=img}
+    const w=src.width||src.naturalWidth,h=src.height||src.naturalHeight,k=Math.min(1,2400/Math.max(w,h));
+    const c=document.createElement("canvas");c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext("2d").drawImage(src,0,0,c.width,c.height);
+    const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",.85));if(!blob) return file;
+    const base=file.name.replace(/\.[^.]+$/,"")||"Foto";
+    return new File([blob],base+".jpg",{type:"image/jpeg"});
+  }catch(e){if(heic) throw new Error("HEIC-Foto konnte nicht gelesen werden. Bitte als JPG speichern oder direkt mit der Kamera-Taste aufnehmen.");return file}
+}
+
+/* ===================== Texterkennung (lokal) ===================== */
+let pdfReady=false, ocrWorker=null, ocrProgress=null;
+async function initPdf(){
+  if(pdfReady) return;
+  if(!window.pdfjsLib) throw new Error("PDF-Bibliothek nicht geladen (beim ersten Start ist Internet nötig).");
+  try{const r=await fetch(PDFJS_WORKER);const b=new Blob([await r.text()],{type:"text/javascript"});pdfjsLib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(b)}
+  catch(e){pdfjsLib.GlobalWorkerOptions.workerSrc=PDFJS_WORKER}
+  pdfReady=true;
+}
+function withTimeout(pr,ms,msg){return Promise.race([pr,new Promise((_,rej)=>setTimeout(()=>rej(new Error(msg)),ms))])}
+async function ocr(img){
+  if(!window.Tesseract) throw new Error("Texterkennung nicht geladen (beim ersten Start ist Internet nötig).");
+  if(!ocrWorker) ocrWorker=await withTimeout(Tesseract.createWorker("deu",1,{logger:m=>{if(m.status==="recognizing text"&&ocrProgress) ocrProgress(m.progress)}}),90000,"Sprachmodell für die Texterkennung konnte nicht geladen werden. Beim ersten Start ist Internet nötig.");
+  const {data}=await withTimeout(ocrWorker.recognize(img),180000,"Texterkennung hat nicht geantwortet. Bitte erneut versuchen.");
+  return data.text||"";
+}
+async function renderPdfPage(pdf,n,scale){const page=await pdf.getPage(n);const vp=page.getViewport({scale});const c=document.createElement("canvas");c.width=vp.width;c.height=vp.height;await page.render({canvasContext:c.getContext("2d"),viewport:vp}).promise;return c}
+async function extract(file){
+  const ext=(file.name.split(".").pop()||"").toLowerCase();
+  if(ext==="pdf"||file.type==="application/pdf"){
+    await initPdf();
+    const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+    let text="";
+    for(let i=1;i<=pdf.numPages;i++){const c=await (await pdf.getPage(i)).getTextContent();for(const it of c.items) text+=it.str+(it.hasEOL?"\n":" ");text+="\n"}
+    const preview=await renderPdfPage(pdf,1,1.4);
+    if(text.replace(/\s/g,"").length>40) return {text,preview,method:"PDF-Text"};
+    let out="";for(let i=1;i<=Math.min(pdf.numPages,4);i++){out+=await ocr(await renderPdfPage(pdf,i,2.2))+"\n"}
+    return {text:out,preview,method:"Texterkennung (Scan-PDF)"};
+  }
+  if(IMG_EXT.test(ext)||/^image\//.test(file.type)){
+    const img=new Image();img.src=URL.createObjectURL(file);await img.decode().catch(()=>{});
+    return {text:await ocr(file),preview:img,method:"Texterkennung (Foto)"};
+  }
+  throw new Error(`Dateityp .${ext} wird nicht unterstützt. Bitte PDF, JPG oder PNG verwenden.`);
+}
+
+/* ===================== Auslesen der Felder ===================== */
+function isoDate(d,m,y){y=+y;if(y<100)y+=2000;d=+d;m=+m;if(m<1||m>12||d<1||d>31||y<1980||y>2100)return null;return `${y}-${String(m).padStart(2,"0")}-${String(d).padStart(2,"0")}`}
+function endOfMonth(m,y){y=+y;if(y<100)y+=2000;const t=new Date(Date.UTC(y,+m,0));return t.toISOString().slice(0,10)}
+function addMonths(iso,n){const d=new Date(iso+"T00:00:00Z");return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+n+1,0)).toISOString().slice(0,10)}
+const num = s => +String(s).replace(/[.\s]/g,"").replace(",",".");
+
+function parseDoc(text){
+  const T=String(text).replace(/\r/g,"");
+  const low=T.toLowerCase();
+  const r={cat:"Sonstiges",date:"",km:"",cost:"",workshop:"",title:"",next:[],unsure:{},fin:"",plate:"",ez:""};
+  const catRules=[
+    ["Zulassung",/zulassungsbescheinigung|fahrzeugschein|fahrzeugbrief|fahrzeug-identifizierungsnummer/],
+    ["Kauf/Verkauf",/kaufvertrag|gebrauchtwagen-?kauf|verkäufer.*käufer|käufer.*verkäufer/],
+    ["Steuer",/kraftfahrzeugsteuer|kfz-steuer|hauptzollamt/],
+    ["Versicherung",/versicherungsschein|beitragsrechnung|schadenfreiheitsklasse|kfz-versicherung|kfz-haftpflicht/],
+    ["HU/AU",/hauptuntersuchung|§\s?29\s?stvzo|abgasuntersuchung|untersuchungsbericht|prüfbericht|prüfplakette/],
+    ["Inspektion",/inspektion|longlife|service nach herstellervorgabe|wartungsdienst|jahresservice/],
+    ["Reifen",/reifenwechsel|radwechsel|reifenmontage|einlagerung|winterreifen|sommerreifen|ganzjahresreifen/],
+    ["Wartung",/ölwechsel|oelwechsel|motoröl|zahnriemen|bremsflüssigkeit|luftfilter|kraftstofffilter|dieselfilter|pollenfilter|innenraumfilter/],
+    ["Reparatur",/reparatur|erneuert|ersetzt|austausch|instandsetzung|rechnung/]];
+  for(const [c,re] of catRules) if(re.test(low)){r.cat=c;break}
+  if(r.cat==="Sonstiges") r.unsure.cat=true;
+
+  const today=todayISO();
+  const dates=[...T.matchAll(/(\d{1,2})\s?\.\s?(\d{1,2})\s?\.\s?(\d{4}|\d{2})(?!\d)/g)].map(m=>({iso:isoDate(m[1],m[2],m[3]),i:m.index})).filter(x=>x.iso);
+  const kw=/(rechnungsdatum|leistungsdatum|prüfdatum|untersuchungsdatum|datum der untersuchung|auftragsdatum|datum|vom)\s*[:.]?\s*$/i;
+  const labeled=dates.find(x=>kw.test(T.slice(Math.max(0,x.i-32),x.i))&&x.iso<=today);
+  const any=dates.find(x=>x.iso<=today);
+  if(labeled) r.date=labeled.iso; else if(any){r.date=any.iso;r.unsure.date=true} else r.unsure.date=true;
+
+  const lines=T.split("\n").map(s=>s.trim()).filter(Boolean);
+  const kmNum="(\\d{1,3}(?:[.\\s]\\d{3})+|\\d{3,7})";
+  let km=null, m;
+  m=T.match(new RegExp("(km[- ]?stand|kilometerstand|laufleistung|tachostand|gesamtfahrleistung)\\s*(?:\\(km\\))?\\s*[:.]?\\s*"+kmNum,"i"));
+  if(m) km=num(m[2]);
+  if(km==null){for(const l of lines){if(/nächst|naechst|fällig|bis\s/i.test(l))continue;const mm=l.match(new RegExp(kmNum+"\\s*km\\b","i"));if(mm){km=num(mm[1]);r.unsure.km=true;break}}}
+  if(km!=null&&km>=10&&km<3000000) r.km=km; else r.unsure.km=true;
+
+  const amt="(\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d+,\\d{2})";
+  const totRe=new RegExp("(gesamtbetrag|endbetrag|rechnungsbetrag|zahlbetrag|zu zahlen|bruttobetrag|gesamt\\s*brutto|brutto|gesamtsumme|jahresbeitrag|steuerbetrag|kaufpreis|summe|gesamt|betrag)[^\\d\\n]{0,30}"+amt,"gi");
+  const tots=[...T.matchAll(totRe)].map(x=>num(x[2])).filter(x=>x>0&&x<200000);
+  if(tots.length) r.cost=Math.max(...tots);
+  else{const all=[...T.matchAll(new RegExp(amt+"\\s*(€|eur)","gi"))].map(x=>num(x[1]));if(all.length){r.cost=Math.max(...all)}r.unsure.cost=true}
+
+  const wsRe=/(gmbh|autohaus|werkstatt|kfz|\bauto\b|tüv|dekra|gtü|küs|garage|reifen|versicherung|hauptzollamt|zulassungsstelle|service|technik|motors?\b)/i;
+  const ws=lines.slice(0,25).find(l=>wsRe.test(l)&&l.length<70&&!/rechnung\s*(nr|nummer)/i.test(l));
+  if(ws) r.workshop=ws.replace(/\s{2,}/g," ");
+  else{const f=lines.find(l=>/[a-zäöü]{3}/i.test(l)&&l.length<60);if(f)r.workshop=f;r.unsure.workshop=true}
+
+  const work=[["Hauptuntersuchung",/hauptuntersuchung|§\s?29/],["Abgasuntersuchung",/abgasuntersuchung/],["Inspektion",/inspektion|longlife/],["Ölwechsel",/ölwechsel|oelwechsel|motoröl/],["Zahnriemen",/zahnriemen/],["Wasserpumpe",/wasserpumpe/],["Bremsflüssigkeit",/bremsflüssigkeit/],["Bremsen",/bremsscheibe|bremsbel|bremsklötze/],["Luftfilter",/luftfilter/],["Kraftstofffilter",/kraftstofffilter|dieselfilter/],["Innenraumfilter",/innenraumfilter|pollenfilter/],["Reifen",/reifen/],["Batterie",/batterie/],["Kupplung",/kupplung/],["Glühkerzen",/glühkerze/],["AGR",/agr-|abgasrückführ/],["Klimaservice",/klimaservice|klimaanlage/],["Stoßdämpfer",/stoßdämpfer/],["Auspuff",/auspuff|schalldämpfer/]];
+  const found=work.filter(([,re])=>re.test(low)).map(([n])=>n);
+  let title=found.slice(0,5).join(", ");
+  if(r.cat==="HU/AU"){
+    if(/ohne\s+(festgestellte\s+)?mängel|keine\s+mängel|mängelfrei/.test(low)) title+=" – ohne Mängel";
+    else if(/gefährliche\s+mängel|verkehrsunsicher/.test(low)) title+=" – gefährliche Mängel";
+    else if(/erhebliche\s+mängel/.test(low)) title+=" – erhebliche Mängel";
+    else if(/geringe\s+mängel/.test(low)) title+=" – geringe Mängel";
+  }
+  if(!title){title={Versicherung:"Versicherungsbeitrag",Steuer:"Kfz-Steuer",Zulassung:"Zulassungsbescheinigung","Kauf/Verkauf":"Kaufvertrag"}[r.cat]||"";if(!title)r.unsure.title=true}
+  r.title=title.replace(/^ – /,"");
+
+  const has=n=>found.includes(n);
+  const mY=re=>{const x=T.match(re);return x?endOfMonth(x[x.length-2],x[x.length-1]):null};
+  if(r.cat==="HU/AU"){
+    const d=mY(/(nächste|naechste)\s+(hu|hauptuntersuchung|untersuchung|prüfung)[^\d\n]{0,30}(\d{1,2})\s*[./]\s*(\d{4}|\d{2})/i);
+    if(d) r.next.push({label:"HU / AU",date:d,km:""});
+    else if(r.date){r.next.push({label:"HU / AU",date:addMonths(r.date,24),km:"",guess:true})}
+  }
+  if(has("Inspektion")){
+    const d=mY(/(nächste|naechste)\s+(inspektion|service|wartung)[^\d\n]{0,30}(\d{1,2})\s*[./]\s*(\d{4}|\d{2})/i);
+    const k=T.match(new RegExp("(nächste|naechste)[^\\n]{0,70}?"+kmNum+"\\s*km","i"));
+    if(d||r.date) r.next.push({label:"Inspektion",date:d||addMonths(r.date,12),km:k?num(k[2]):"",guess:!d});
+  }
+  if(has("Ölwechsel")&&r.date){const k=has("Inspektion")?null:T.match(new RegExp("(nächste|naechste)[^\\n]{0,70}?"+kmNum+"\\s*km","i"));r.next.push({label:"Ölwechsel",date:addMonths(r.date,12),km:k?num(k[2]):"",guess:true})}
+  if(has("Zahnriemen")&&r.date) r.next.push({label:"Zahnriemen + Wasserpumpe",date:addMonths(r.date,60),km:"",guess:true});
+  if(has("Bremsflüssigkeit")&&r.date) r.next.push({label:"Bremsflüssigkeit",date:addMonths(r.date,24),km:"",guess:true});
+
+  const fin=T.toUpperCase().match(/\b([A-HJ-NPR-Z0-9]{17})\b/); if(fin&&/\d/.test(fin[1])&&/[A-Z]/.test(fin[1])) r.fin=fin[1];
+  const pl=T.match(/\b([A-ZÄÖÜ]{1,3})[-\s]([A-Z]{1,2})[\s-]?(\d{1,4}[EH]?)\b/); if(pl&&r.cat==="Zulassung") r.plate=`${pl[1]}-${pl[2]} ${pl[3]}`;
+  const ez=T.match(/(erstzulassung|datum der erstzulassung|\(b\))[^\d\n]{0,30}(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})/i); if(ez) r.ez=isoDate(ez[2],ez[3],ez[4]);
+  return r;
+}
+
+/* ===================== Auswertung ===================== */
+const cur = () => ui.vid===ALL ? null : (V(ui.vid) || null);
+const activeVehicles = () => akte.vehicles.filter(v=>!v.archived);
+function dues(v){
+  const map={};
+  for(const d of v.docs) for(const n of (d.next||[])){if(!n.date)continue;const c=map[n.label];if(!c||d.date>c.from) map[n.label]={label:n.label,date:n.date,km:n.km,from:d.date,src:`${d.cat} vom ${dfmt(d.date)}`}}
+  const list=Object.values(map).concat((v.manual||[]).map(m=>({...m,src:m.note?"geplant · "+m.note:"geplant",manual:true})));
+  return list.sort((a,b)=>a.date.localeCompare(b.date));
+}
+function status(date){
+  const days=Math.round((new Date(date+"T00:00:00")-new Date(todayISO()+"T00:00:00"))/864e5);
+  if(days<0) return {cls:"crit",txt:`seit ${-days} Tagen fällig`};
+  if(days===0) return {cls:"crit",txt:"heute fällig"};
+  if(days<=45) return {cls:"warn",txt:`in ${days} Tagen`};
+  return {cls:"ok",txt:days<75?`in ${days} Tagen`:`in ${Math.round(days/30.4)} Monaten`};
+}
+function stats(v){
+  const docs=v.docs.filter(d=>d.cost!==""&&d.cost!=null&&d.cat!=="Kauf/Verkauf");
+  const total=docs.reduce((a,d)=>a+Number(d.cost),0);
+  const since=v.since||v.ez||(v.docs.map(d=>d.date).sort()[0]);
+  const years=since?Math.max((new Date()-new Date(since))/(365.25*864e5),.25):1;
+  const kms=v.docs.map(d=>Number(d.km)).filter(Boolean);
+  const kmStart=kms.length?Math.min(...kms):null;
+  const driven=v.km&&kmStart!=null?v.km-kmStart:0;
+  const byCat={},byYear={};docs.forEach(d=>{byCat[d.cat]=(byCat[d.cat]||0)+Number(d.cost);const y=d.date.slice(0,4);byYear[y]=(byYear[y]||0)+Number(d.cost)});
+  return {total,perYear:total/years,per100:driven>500?total/driven*100:null,byCat,byYear,years,since,count:docs.length};
+}
+const calKey=d=>d.label+"|"+d.date;
+function gcalUrl(v,d){
+  const a=d.date.replace(/-/g,"");const nx=new Date(d.date+"T00:00:00Z");nx.setUTCDate(nx.getUTCDate()+1);const b=nx.toISOString().slice(0,10).replace(/-/g,"");
+  const p=new URLSearchParams({action:"TEMPLATE",text:`${v.plate?v.plate+" ":""}${d.label}`,dates:`${a}/${b}`,details:`${v.name}\n${d.km?"Spätestens bei "+kmf(d.km)+"\n":""}Quelle: ${d.src}\n(aus Fahrzeug-Akte)`});
+  return "https://calendar.google.com/calendar/render?"+p.toString();
+}
+function icsFor(list){
+  const s=x=>String(x).replace(/[,;\\]/g,m=>"\\"+m).replace(/\n/g,"\\n");
+  const now=new Date().toISOString().replace(/[-:]/g,"").slice(0,15)+"Z";
+  let o="BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Fahrzeug-Akte//DE\r\nCALSCALE:GREGORIAN\r\n";
+  for(const {v,d} of list){const a=d.date.replace(/-/g,"");const nx=new Date(d.date+"T00:00:00Z");nx.setUTCDate(nx.getUTCDate()+1);const b=nx.toISOString().slice(0,10).replace(/-/g,"");
+    o+=`BEGIN:VEVENT\r\nUID:${v.id}-${s(d.label).replace(/\W/g,"")}-${a}@fahrzeug-akte\r\nDTSTAMP:${now}\r\nDTSTART;VALUE=DATE:${a}\r\nDTEND;VALUE=DATE:${b}\r\nSUMMARY:${s((v.plate?v.plate+" ":"")+d.label)}\r\nDESCRIPTION:${s(v.name+(d.km?"\nSpätestens bei "+kmf(d.km):"")+"\nQuelle: "+d.src)}\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:${s(d.label)}\r\nTRIGGER:-P30D\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:${s(d.label)}\r\nTRIGGER:-P7D\r\nEND:VALARM\r\nEND:VEVENT\r\n`}
+  return o+"END:VCALENDAR\r\n";
+}
+async function saveFile(name,blob){
+  const f=new File([blob],name,{type:blob.type});
+  if(isMobile()&&navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:name});return}catch(e){if(e.name==="AbortError")return}}
+  const u=URL.createObjectURL(blob);const a=document.createElement("a");a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),8000);
+}
+
+/* ===================== Darstellung ===================== */
+function plate(p,size="sm"){
+  if(!p) return "";
+  return `<span class="plate ${size}" aria-label="Kennzeichen ${esc(p)}"><span class="eu"><i>★</i>D</span><span class="num">${esc(p)}</span></span>`;
+}
+function showBusy(msg){$("#root").innerHTML=`<div class="welcome"><h1>Fahrzeug-Akte</h1><div class="spinner">${esc(msg)}</div></div>`}
+
+function renderWelcome(err){
+  const mode=LS.get("fa.mode");
+  const hasCid=!!clientId();
+  const local=!!window.showDirectoryPicker&&!isMobile();
+  if(hasCid) preloadGIS().catch(()=>{});
+  $("#root").innerHTML=`<div class="welcome">
+    <h1>Fahrzeug-Akte</h1>
+    <p>Wartung, Inspektion, HU und Kosten deiner Fahrzeuge. Belege fotografieren, Text wird auf dem Gerät erkannt, alles landet in deinem Google Drive.</p>
+    ${err?`<div class="warnbox">${esc(err)}</div>`:""}
+    <div class="choice">
+      <div class="opt main"><b>Google Drive</b><span class="note">Empfohlen. Gleiche Akte auf Handy und PC, Ordner „${esc(driveFolderName())}“ in deinem Drive.</span>
+        ${hasCid?`<div class="row-actions"><button class="btn" type="button" data-act="drive">Mit Google Drive verbinden</button></div>`:
+        `<div class="infobox">Einmalig nötig: Google-Client-ID eintragen (Anleitung, Schritt 1).</div>`}
+      </div>
+      ${local?`<div class="opt"><b>Ordner auf diesem PC</b><span class="note">z. B. der Drive-für-Desktop-Ordner. Nur Chrome/Edge am PC.</span>
+        <div class="row-actions"><button class="btn ghost" type="button" data-act="local">${mode==="local"?"Akte-Ordner wieder öffnen":"Ordner wählen"}</button>${mode==="local"?`<button class="btn ghost" type="button" data-act="pick">Anderen Ordner</button>`:""}</div></div>`:""}
+      <div class="opt"><b>Nur auf diesem Gerät</b><span class="note">Ohne Google, im Browser gespeichert. Keine Sicherung: geht verloren, wenn Browserdaten gelöscht werden.</span>
+        <div class="row-actions"><button class="btn ghost" type="button" data-act="device">Auf diesem Gerät nutzen</button></div></div>
+    </div>
+    <details ${hasCid?"":"open"}><summary>Einstellungen</summary>
+      <form class="form" id="setf" style="margin-top:10px">
+        <label for="s_cid">Google-Client-ID</label><input id="s_cid" value="${esc(clientId())}" placeholder="…apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+        <label for="s_fold">Drive-Ordner</label><input id="s_fold" value="${esc(driveFolderName())}">
+      </form>
+      <div class="row-actions" style="margin-top:10px"><button class="btn sm" type="button" data-act="setsave">Speichern</button>${LS.get("fa.tok")?`<button class="btn ghost sm" type="button" data-act="logout">Von Google abmelden</button>`:""}</div>
+      <p class="note" style="margin-top:8px">Diese Seite: <span class="file">${esc(location.origin)}</span> (muss in der Google-Client-ID als „Autorisierter JavaScript-Ursprung“ stehen).</p>
+    </details>
+    <p class="note">Datenschutz: Es gibt keinen Server der App. Belege und Daten gehen nur zwischen diesem Gerät und deinem Google Drive hin und her. Die Texterkennung läuft auf dem Gerät. Aus dem Internet geladen werden nur Programmbibliotheken, das deutsche Sprachmodell und die Google-Anmeldung.</p>
+  </div>`;
+}
+
+function render(){
+  if(!store||!akte) return renderWelcome();
+  const v=cur();
+  const act=activeVehicles(), arch=akte.vehicles.filter(x=>x.archived);
+  const list=ui.showArchive?akte.vehicles:act;
+  $("#root").innerHTML=`
+  <div class="topbar"><span class="brand">Fahrzeug-Akte</span>
+    <span class="folder"><span class="lock">${esc(store.tag)}</span>${store.kind!=="device"?`<b>${esc(store.label)}</b>`:""}<button class="btn ghost sm" type="button" data-act="switch">Wechseln</button></span></div>
+  ${authNeeded&&store.kind==="drive"?`<div class="authbar"><span>Google-Anmeldung abgelaufen (nach 1 Stunde). Kurz neu verbinden, dann weiter.</span><button class="btn sm" type="button" data-act="reauth">Neu verbinden</button></div>`:""}
+  <div class="app">
+    <aside class="side"><div class="label">Fahrzeuge</div>
+      ${act.length>1?`<button class="vbtn all" type="button" data-v="${ALL}" aria-current="${ui.vid===ALL}"><span class="vname">Alle Fahrzeuge</span><span class="vmeta">${act.length} Fahrzeuge · Fristen</span></button>`:""}
+      ${list.map(x=>`<button class="vbtn" type="button" data-v="${x.id}" aria-current="${x.id===ui.vid}">${x.plate?plate(x.plate):""}<span class="vname">${esc(x.name)}${x.archived?" (archiviert)":""}</span><span class="vmeta">${kmf(x.km)} · ${x.docs.length} Belege</span></button>`).join("")}
+      <button class="addv" type="button" data-act="vnew">+ Fahrzeug</button>
+      ${arch.length?`<button class="linkbtn" type="button" data-act="toggleArch">${ui.showArchive?"Archiv ausblenden":`Archiv (${arch.length})`}</button>`:""}
+    </aside>
+    <main class="main"><div class="wrap">${ui.vid===ALL?allView():v?vehicleView(v):`<div class="empty"><h2>Noch kein Fahrzeug</h2><p>Lege zuerst dein Fahrzeug an. Die Daten kannst du aus einem Foto der Zulassung auslesen lassen.</p><button class="btn" type="button" data-act="vnew">Fahrzeug anlegen</button></div>`}</div></main>
+  </div>
+  ${v&&!v.archived?`<button class="fab" type="button" data-act="camera" aria-label="Beleg fotografieren">${ICON.cam}</button>`:""}`;
+}
+
+function inboxBanner(){return inboxFiles.length?`<div class="inbox"><span><b>${inboxFiles.length} ${inboxFiles.length===1?"Datei":"Dateien"} im Eingang</b> warten aufs Einlesen.</span><div class="row-actions"><button class="btn" type="button" data-act="inboxall">Alle einlesen</button></div></div>`:""}
+
+function allView(){
+  const act=activeVehicles();
+  const all=act.flatMap(v=>dues(v).map(d=>({v,d}))).sort((a,b)=>a.d.date.localeCompare(b.d.date));
+  const tot=act.reduce((a,v)=>a+stats(v).total,0);
+  return `${inboxBanner()}
+  <div class="head"><div><h1>Alle Fahrzeuge</h1><div class="facts"><span><b>${act.length}</b> Fahrzeuge</span><span>Belege <b>${act.reduce((a,v)=>a+v.docs.length,0)}</b></span><span>Kosten gesamt <b>${eur0(tot)}</b></span></div></div></div>
+  <div class="panel"><h2>Nächste Fristen aller Fahrzeuge</h2>
+    <div>${all.slice(0,12).map(({v,d})=>`<div class="due-row">${dueIco(d)}<div style="min-width:0"><div class="due-t">${esc(d.label)} <span class="due-d">· ${esc(v.plate||v.name)}</span></div><div class="due-d">${dfmt(d.date)}${d.km?` oder bei ${kmf(d.km)}`:""}</div></div><span class="pill ${status(d.date).cls}">${status(d.date).txt}</span><span class="acts"><button class="btn ghost sm" type="button" data-v="${v.id}">Öffnen</button></span></div>`).join("")||`<p class="note">Noch keine Fristen erkannt.</p>`}</div>
+    ${all.length?`<div class="row-actions"><button class="btn ghost" type="button" data-act="icsAll">Alle als Kalenderdatei (.ics)</button></div>`:""}</div>
+  <div class="kpis">${act.map(v=>{const s=stats(v),n=dues(v)[0];return `<button class="kpi" type="button" data-v="${v.id}" style="text-align:left;cursor:pointer">${v.plate?plate(v.plate,"xs"):`<span class="label">${esc(v.name)}</span>`}<span class="v">${eur0(s.total)}</span><span class="s">${esc(v.name)} · ${kmf(v.km)}</span><span class="s">${n?`Nächste: ${esc(n.label)} ${mfmt(n.date)}`:"keine Frist"}</span></button>`}).join("")}</div>`;
+}
+
+function vehicleView(v){
+  const openD=(v.damages||[]).filter(isOpenDmg).length;
+  const tabs=[["uebersicht","Übersicht"],["termine","Termine"],["belege","Belege"],["schaeden",`Schäden${openD?` (${openD} offen)`:""}`],["verkauf","Verkaufsmappe"]];
+  let h=`${inboxBanner()}
+  <div class="head"><div style="display:flex;flex-direction:column;gap:8px;min-width:0">${plate(v.plate,"lg")}<h1>${esc(v.name)}</h1>${v.archived?`<span class="archtag">archiviert / verkauft</span>`:""}
+    <div class="facts"><span>EZ <b>${mfmt(v.ez)}</b></span><span>Im Besitz seit <b>${mfmt(v.since)}</b></span><span>Kilometerstand <b>${kmf(v.km)}</b></span>${v.fin?`<span>FIN <b style="font-family:var(--f-mono);font-size:12px">${esc(v.fin)}</b></span>`:""}</div>
+    <div class="row-actions" style="display:flex"><button class="btn ghost sm" type="button" data-act="vedit">Fahrzeug bearbeiten</button></div></div>
+    <div class="row-actions"><button class="btn ghost" type="button" data-act="upload">${ICON.file}Datei hinzufügen</button><button class="btn" type="button" data-act="camera">${ICON.cam}Beleg fotografieren</button></div></div>
+  <div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button class="tab" role="tab" type="button" data-tab="${k}" aria-selected="${ui.tab===k}">${l}</button>`).join("")}</div>`;
+  if(ui.tab==="uebersicht") h+=overview(v);
+  if(ui.tab==="termine") h+=termine(v);
+  if(ui.tab==="belege") h+=belege(v);
+  if(ui.tab==="schaeden") h+=schaeden(v);
+  if(ui.tab==="verkauf") h+=verkauf(v);
+  return h;
+}
+function dueIco(d){const y=+d.date.slice(0,4);return d.label==="HU / AU"?`<span class="due-ico" style="background:${huColor(y)}" title="HU-Plakette ${y}">${String(y).slice(2)}</span>`:`<span class="due-ico box">${esc(d.label.slice(0,2).toUpperCase())}</span>`}
+function dueRow(v,d,withActs){
+  const st=status(d.date);const done=v.cal&&v.cal[calKey(d)];
+  return `<div class="due-row">${dueIco(d)}<div style="min-width:0"><div class="due-t">${esc(d.label)}</div><div class="due-d">${dfmt(d.date)}${d.km?` oder bei ${kmf(d.km)}`:""}${d.label==="HU / AU"?` · Plakette Monat ${+d.date.slice(5,7)}`:""}</div>${withActs?`<div class="due-d">Quelle: ${esc(d.src)}</div>`:""}</div>
+    <span class="pill ${st.cls}">${st.txt}</span>
+    ${withActs?`<span class="acts"><a class="btn ${done?"ghost":""} sm" href="${gcalUrl(v,d)}" target="_blank" rel="noopener" data-act="gcal" data-key="${esc(calKey(d))}">${done?"✓ Im Kalender":"In Google Kalender"}</a>${d.manual?`<button class="btn danger sm" type="button" data-act="mdel" data-id="${d.id}">Entfernen</button>`:""}</span>`:"<span></span>"}</div>`;
+}
+function kmChart(v){
+  const pts=v.docs.filter(d=>d.km&&d.date).map(d=>({t:new Date(d.date).getTime(),km:+d.km,date:d.date})).sort((a,b)=>a.t-b.t);
+  if(pts.length<2) return `<p class="note">Ab zwei Belegen mit km-Stand erscheint hier der Verlauf.</p>`;
+  const W=560,H=170,L=58,R=12,T=12,B=26;
+  const t0=pts[0].t,t1=pts[pts.length-1].t||t0+1,k0=Math.min(...pts.map(p=>p.km)),k1=Math.max(...pts.map(p=>p.km));
+  const x=t=>L+(t-t0)/Math.max(t1-t0,1)*(W-L-R), y=k=>T+(1-(k-k0)/Math.max(k1-k0,1))*(H-T-B);
+  const poly=pts.map(p=>`${x(p.t).toFixed(1)},${y(p.km).toFixed(1)}`).join(" ");
+  const perYear=(k1-k0)/Math.max((t1-t0)/(365.25*864e5),.1);
+  return `<svg class="kmchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Kilometerstand von ${kmf(k0)} bis ${kmf(k1)}">
+    <line x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}" stroke="var(--line)"/><line x1="${L}" x2="${W-R}" y1="${T}" y2="${T}" stroke="var(--line)" stroke-dasharray="3 3"/>
+    <text x="${L-6}" y="${T+4}" text-anchor="end">${Math.round(k1/1000)}k</text><text x="${L-6}" y="${H-B+4}" text-anchor="end">${Math.round(k0/1000)}k</text>
+    <text x="${L}" y="${H-6}">${mfmt(pts[0].date)}</text><text x="${W-R}" y="${H-6}" text-anchor="end">${mfmt(pts[pts.length-1].date)}</text>
+    <polyline points="${poly}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round"/>
+    ${pts.map(p=>`<circle cx="${x(p.t).toFixed(1)}" cy="${y(p.km).toFixed(1)}" r="3.5" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"><title>${dfmt(p.date)}: ${kmf(p.km)}</title></circle>`).join("")}
+  </svg><p class="note">Ø ${Math.round(perYear).toLocaleString("de-DE")} km pro Jahr</p>`;
+}
+function overview(v){
+  if(!v.docs.length) return `<div class="empty"><h2>Noch keine Belege</h2><p>Fotografiere einen Beleg oder leg Dateien in den Drive-Ordner <b>Eingang</b>. Danach erscheinen Historie, Kosten und Fristen.</p><div class="row-actions" style="justify-content:center"><button class="btn" type="button" data-act="camera">${ICON.cam}Beleg fotografieren</button><button class="btn ghost" type="button" data-act="upload">Datei wählen</button></div></div>`;
+  const s=stats(v), ds=dues(v), cats=CATS.filter(c=>s.byCat[c]), maxC=Math.max(1,...Object.values(s.byCat)), yrs=Object.keys(s.byYear).sort(), maxY=Math.max(1,...Object.values(s.byYear));
+  const lastSvc=[...v.docs].filter(d=>d.cat==="Inspektion"||d.cat==="Wartung").sort((a,b)=>b.date.localeCompare(a.date))[0];
+  return `<div class="kpis">
+    <div class="kpi"><span class="label">Nächste Frist</span><span class="v">${ds[0]?dfmt(ds[0].date):"–"}</span><span class="s">${ds[0]?esc(ds[0].label):"keine erkannt"}</span></div>
+    <div class="kpi"><span class="label">Letzter Service</span><span class="v">${lastSvc?mfmt(lastSvc.date):"–"}</span><span class="s">${lastSvc?esc(lastSvc.title||lastSvc.cat)+(lastSvc.km?" · "+kmf(lastSvc.km):""):"noch keiner erfasst"}</span></div>
+    <div class="kpi"><span class="label">Werkstattkosten</span><span class="v">${eur0(s.total)}</span><span class="s">Ø ${eur0(s.perYear)} pro Jahr</span></div>
+    <div class="kpi"><span class="label">Pro 100 km</span><span class="v">${s.per100!=null?eur(s.per100):"–"}</span><span class="s">ohne Kraftstoff</span></div></div>
+  <div class="panel"><h2>Zeitleiste <span>zuletzt gemacht · als Nächstes</span></h2>${dashTimeline(v,ds)}
+    <div class="row-actions"><button class="btn ghost sm" type="button" data-act="mnew">+ Termin planen</button><button class="btn ghost sm" type="button" data-act="dmnew">+ Schaden erfassen</button><button class="chip" type="button" data-tab="termine">Alle Termine</button><button class="chip" type="button" data-tab="belege">Alle Belege</button></div></div>
+  <div class="grid2"><div class="panel"><h2>Kilometerstand</h2>${kmChart(v)}</div>
+    <div class="panel"><h2>Kosten pro Jahr</h2><div class="years">${yrs.map(y=>`<div class="ycol"><span class="yv">${Math.round(s.byYear[y]).toLocaleString("de-DE")}</span><div class="b" style="height:${Math.max(s.byYear[y]/maxY*78,2)}%"></div><span class="yl">${y}</span></div>`).join("")}</div>
+      <h2>Kosten nach Art</h2><div class="bars">${cats.map(c=>`<div class="bar-row"><span>${c}</span><div class="bar-track"><div class="bar-fill" style="width:${s.byCat[c]/maxC*100}%"></div></div><span class="amt">${eur0(s.byCat[c])}</span></div>`).join("")}</div></div></div>`;
+}
+function dashTimeline(v,ds){
+  const past=[...v.docs].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,4).reverse();
+  const next=ds.slice(0,4);
+  const pastH=past.map(d=>`<button class="tl-item ${d.cat==="HU/AU"?"hu":""}" type="button" data-act="open" data-id="${d.id}"><span class="tl-date">${dfmt(d.date)}${d.km?` · ${kmf(d.km)}`:""}</span>
+    <div><div><span class="cat">${esc(d.cat)}</span>${esc(d.title||"–")}</div><div class="tl-meta">${esc(d.workshop)}</div></div><span class="amt">${eur(d.cost)}</span></button>`).join("");
+  const nextH0=list=>list.map(d=>{const st=status(d.date);return `<div class="tl-item fut ${st.cls}"><span class="tl-date">${dfmt(d.date)}${d.km?` oder bei ${kmf(d.km)}`:""}</span>
+    <div><div><span class="cat">fällig</span>${esc(d.label)}</div><div class="tl-meta">${esc(d.src)}</div></div><span class="pill ${st.cls}">${st.txt}</span></div>`}).join("");
+  const dmgOpen=(v.damages||[]).filter(isOpenDmg).map(x=>`<button class="tl-item fut crit" type="button" data-act="dmopen" data-id="${x.id}"><span class="tl-date">Schaden seit ${dfmt(x.date)}${x.where?` · ${esc(x.where)}`:""}</span><div><div><span class="cat">Schaden</span>${esc(x.title)}</div><div class="tl-meta">${x.photos&&x.photos.length?x.photos.length+" Foto(s)":"ohne Foto"}</div></div><span class="pill crit">offen</span></button>`).join("");
+  const t=todayISO();const over=nextH0(next.filter(d=>d.date<t)),fut=nextH0(next.filter(d=>d.date>=t));
+  return `<div class="tl dash">${pastH||`<p class="note">Noch nichts erfasst.</p>`}${over}<div class="tl-now"><span>Heute · ${dfmt(todayISO())}${v.km?` · ${kmf(v.km)}`:""}</span></div>${dmgOpen}${fut||`<p class="note">Keine anstehenden Fristen erkannt.</p>`}</div>`;
+}
+function timeline(v,limit){
+  const list=[...v.docs].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,limit||9999);
+  return `<div class="tl">${list.map(d=>`<button class="tl-item ${d.cat==="HU/AU"?"hu":""}" type="button" data-act="open" data-id="${d.id}"><span class="tl-date">${dfmt(d.date)}${d.km?` · ${kmf(d.km)}`:""}</span>
+    <div><div><span class="cat">${esc(d.cat)}</span>${esc(d.title||"–")}</div><div class="tl-meta">${esc(d.workshop)}</div></div><span class="amt">${eur(d.cost)}</span></button>`).join("")}</div>`;
+}
+function termine(v){
+  const ds=dues(v);
+  return `<div class="panel"><h2>Termine und Fristen <span>aus dem jeweils letzten Beleg berechnet</span></h2>
+    <div>${ds.map(d=>dueRow(v,d,true)).join("")||`<p class="note">Noch keine Fristen. Sie entstehen automatisch aus HU-Berichten und Werkstattrechnungen.</p>`}</div>
+    <div class="row-actions"><button class="btn ghost" type="button" data-act="mnew">+ Termin planen</button>${ds.length?`<button class="btn ghost" type="button" data-act="ics">Alle als Kalenderdatei (.ics)</button>`:""}</div>
+    <p class="note">„In Google Kalender“ öffnet einen fertig ausgefüllten Termin, du speicherst ihn dort. Nur Titel und Datum gehen dabei an Google Kalender. Geschätzte Fristen (z. B. HU + 24 Monate) kannst du im Beleg anpassen.</p></div>
+  <div id="mform"></div>`;
+}
+function belege(v){
+  const list=[...v.docs].filter(d=>ui.filter==="Alle"||d.cat===ui.filter).sort((a,b)=>b.date.localeCompare(a.date));
+  const used=CATS.filter(c=>v.docs.some(d=>d.cat===c));
+  return `<div class="drop" id="drop"><div><strong>Beleg fotografieren oder PDF wählen</strong><p>Mehrere Dateien gleichzeitig möglich. Die Texterkennung läuft auf diesem Gerät, du prüfst danach die Felder.</p></div>
+    <div class="row-actions"><button class="btn" type="button" data-act="camera">${ICON.cam}Foto</button><button class="btn ghost" type="button" data-act="upload">Dateien wählen</button><button class="btn ghost" type="button" data-act="rescan">Eingang prüfen</button></div></div>
+  <div class="filters">${["Alle",...used].map(c=>`<button class="chip" type="button" data-filter="${c}" aria-pressed="${ui.filter===c}">${c}</button>`).join("")}</div>
+  ${list.length?`<div class="tablewrap"><table><thead><tr><th>Datum</th><th>Art</th><th>Leistung</th><th>Aussteller</th><th class="num">km</th><th class="num">Betrag</th><th>Datei</th><th></th></tr></thead><tbody>
+  ${list.map(d=>`<tr><td>${dfmt(d.date)}</td><td><span class="cat">${esc(d.cat)}</span></td><td>${esc(d.title)}</td><td>${esc(d.workshop)}</td><td class="num">${d.km?Number(d.km).toLocaleString("de-DE"):"–"}</td><td class="num">${eur(d.cost)}</td>
+    <td class="file">${esc(d.file.split("/").pop())}</td><td><span class="acts"><button class="btn ghost sm" type="button" data-act="open" data-id="${d.id}">Öffnen</button><button class="btn ghost sm" type="button" data-act="dedit" data-id="${d.id}">Bearbeiten</button></span></td></tr>`).join("")}
+  </tbody></table></div>
+  <div class="cards">${list.map(d=>`<button class="dcard" type="button" data-act="open" data-id="${d.id}"><span class="top"><span><span class="cat">${esc(d.cat)}</span><span class="due-d">${dfmt(d.date)}</span></span><span class="amt">${eur(d.cost)}</span></span><span class="due-t">${esc(d.title||"–")}</span><span class="due-d">${esc(d.workshop)}${d.km?" · "+kmf(d.km):""}</span></button>`).join("")}</div>`
+  :`<p class="note">Noch keine Belege${ui.filter!=="Alle"?" in dieser Kategorie":""}.</p>`}`;
+}
+function verkauf(v){
+  const sel=v.docs.filter(d=>SALE.cats[d.cat]).sort((a,b)=>a.date.localeCompare(b.date));
+  const used=CATS.filter(c=>v.docs.some(d=>d.cat===c));
+  const drive=store.kind==="drive";
+  return `<div class="grid2"><div class="panel"><h2>Inhalt der Verkaufsmappe <span>${sel.length} von ${v.docs.length} Belegen</span></h2>
+    <div class="filters">${used.map(c=>`<button class="chip" type="button" data-act="scat" data-k="${c}" aria-pressed="${!!SALE.cats[c]}">${c} (${v.docs.filter(d=>d.cat===c).length})</button>`).join("")||`<span class="note">Noch keine Belege.</span>`}</div>
+    <div class="setrow"><div><div class="due-t">Beträge in der Übersicht zeigen</div><div class="due-d">Die Rechnungen selbst enthalten die Beträge immer.</div></div><button class="switch" type="button" role="switch" aria-checked="${SALE.prices}" aria-label="Beträge zeigen" data-act="sprice"><span></span></button></div>
+    <p class="note">Versicherung, Steuer und Kaufvertrag sind standardmäßig ausgeschlossen, weil sie persönliche Daten enthalten.</p>
+    <div class="row-actions"><button class="btn" type="button" data-act="mkSale" ${sel.length?"":"disabled"}>Verkaufsmappe erstellen</button><button class="btn ghost" type="button" data-act="viewSum" ${sel.length?"":"disabled"}>Übersicht ansehen / drucken</button></div></div>
+  <div class="panel"><h2>So übergibst du die Mappe</h2><ol class="note" style="font-size:13px;line-height:1.6;padding-left:18px;margin:0">
+    <li>„Verkaufsmappe erstellen“ legt einen neuen Ordner an, mit Kopien der Belege und <b>00_Uebersicht.html</b>.</li>
+    ${drive?`<li>Danach kannst du direkt hier einen Link erstellen (jeder mit dem Link darf ansehen) und ihn per WhatsApp, Mail usw. teilen.</li><li>Den Link kannst du in Google Drive jederzeit wieder deaktivieren.</li>`
+      :`<li>Liegt die Akte in Google Drive, erscheint der Ordner dort nach dem Abgleich. Dort: Freigeben → „Jeder mit dem Link“ als Betrachter.</li><li>Alternativ: Ordner als ZIP komprimieren oder auf USB-Stick kopieren.</li>`}</ol></div></div>`;
+}
+
+/* ===================== Dialoge ===================== */
+function openDrawer(html,narrow){$("#layer").innerHTML=`<div class="overlay" id="ov"><div class="drawer ${narrow?"narrow":""}" role="dialog" aria-modal="true">${html}</div></div>`;document.body.style.overflow="hidden"}
+function closeDrawer(){$("#layer").innerHTML="";document.body.style.overflow=""}
+const dhead=(label,title)=>`<div class="dhead"><div style="min-width:0"><span class="label">${label}</span><h3>${esc(title)}</h3></div><button class="xbtn" type="button" data-act="close" aria-label="Schließen">×</button></div>`;
+
+function vehicleForm(v){
+  const isNew=!v; v=v||{name:"",plate:"",fin:"",ez:"",since:"",km:"",archived:false};
+  openDrawer(`${dhead(isNew?"Neues Fahrzeug":"Fahrzeug bearbeiten",isNew?"Fahrzeug anlegen":v.name)}
+    <div class="row-actions"><label class="btn ghost" for="zbfile" tabindex="0">${ICON.cam}Aus Zulassung auslesen</label><input id="zbfile" type="file" accept=".pdf,image/*" hidden><span id="zbst" class="note"></span></div>
+    <form class="form" id="vform" data-id="${esc(v.id||"")}">
+      <label for="f_name">Bezeichnung</label><input id="f_name" required value="${esc(v.name)}" placeholder="z. B. VW T5 Multivan">
+      <label for="f_plate">Kennzeichen</label><input id="f_plate" value="${esc(v.plate)}" placeholder="z. B. M-AB 1234" autocapitalize="characters">
+      <label for="f_fin">FIN</label><input id="f_fin" value="${esc(v.fin)}" maxlength="17" style="font-family:var(--f-mono)" autocapitalize="characters">
+      <label for="f_ez">Erstzulassung</label><input id="f_ez" type="date" value="${esc(v.ez)}">
+      <label for="f_since">Im Besitz seit</label><input id="f_since" type="date" value="${esc(v.since)}">
+      <label for="f_km">Kilometerstand</label><input id="f_km" type="number" inputmode="numeric" min="0" value="${esc(v.km)}">
+      ${!isNew?`<label for="f_arch">Verkauft / archiviert</label><span><input id="f_arch" type="checkbox" ${v.archived?"checked":""}> <span class="note">ausblenden, Daten bleiben erhalten</span></span>`:""}
+    </form>
+    <div class="row-actions"><button class="btn" type="button" data-act="vsave">Speichern</button><button class="btn ghost" type="button" data-act="close">Abbrechen</button>${!isNew?`<button class="btn danger" type="button" data-act="vdel" style="margin-left:auto">Fahrzeug löschen</button>`:""}</div>
+    <p class="note">Das Foto der Zulassung wird nur ausgelesen, nicht gespeichert. Willst du es in der Akte haben, füge es zusätzlich als Beleg hinzu.</p>`,true);
+  $("#zbfile").onchange=async e=>{
+    let f=e.target.files[0];if(!f)return;$("#zbst").textContent="Wird auf dem Gerät ausgelesen …";
+    try{f=await prepImage(f);const {text}=await extract(f);const p=parseDoc(text);
+      if(p.fin)$("#f_fin").value=p.fin; if(p.plate)$("#f_plate").value=p.plate; if(p.ez)$("#f_ez").value=p.ez;
+      $("#zbst").textContent=`Erkannt: ${[p.fin&&"FIN",p.plate&&"Kennzeichen",p.ez&&"Erstzulassung"].filter(Boolean).join(", ")||"nichts Eindeutiges, bitte manuell eintragen"}.`;
+    }catch(err){$("#zbst").textContent=err.message}
+  };
+}
+async function saveVehicle(){
+  const g=id=>$("#"+id)?$("#"+id).value.trim():"";
+  if(!g("f_name")){toast("Bitte eine Bezeichnung eingeben.");return}
+  const id=$("#vform").dataset.id;
+  const data={name:g("f_name"),plate:g("f_plate").toUpperCase(),fin:g("f_fin").toUpperCase(),ez:g("f_ez"),since:g("f_since"),km:g("f_km")?+g("f_km"):""};
+  if($("#f_arch")) data.archived=$("#f_arch").checked;
+  const newId=await mutate(a=>{
+    if(!id){let folder=sanitize(data.plate||data.name),k=2;const base=folder;while(a.vehicles.some(x=>vFolder(x)===folder)) folder=base+"_"+k++;
+      const nid=uid();a.vehicles.push({id:nid,...data,folder,docs:[],manual:[],cal:{}});return nid}
+    const x=a.vehicles.find(y=>y.id===id);if(x) Object.assign(x,data);return id;
+  });
+  ui.vid=newId;if(data.archived&&!ui.showArchive) ui.vid=defaultVid();
+  await store.ensureDir(vFolder(V(newId)));
+  closeDrawer();render();toast("Gespeichert.");
+}
+
+/* Belege einlesen: Warteschlange */
+let queue=[];
+function pickFiles(camera){
+  const act=activeVehicles();
+  if(!akte.vehicles.length){toast("Bitte zuerst ein Fahrzeug anlegen.");vehicleForm(null);return}
+  const i=document.createElement("input");i.type="file";
+  if(camera){i.accept="image/*";i.setAttribute("capture","environment")}else{i.multiple=true;i.accept=".pdf,application/pdf,image/*"}
+  i.style.display="none";document.body.appendChild(i);
+  i.onchange=()=>{const fs=[...i.files];i.remove();if(fs.length) enqueue(fs.map(f=>({name:f.name,file:f})))};
+  i.click();
+  if(!act.length) toast("Hinweis: alle Fahrzeuge sind archiviert.");
+}
+function enqueue(items){queue.push(...items);if(!$("#ov")) nextInQueue()}
+async function nextInQueue(){
+  const item=queue.shift();if(!item){closeDrawer();render();return}
+  const left=queue.length;
+  openDrawer(`${dhead(`Beleg einlesen${left?` · noch ${left} weitere`:""}`,item.name)}
+    <div class="spinner" id="stx">Text wird auf diesem Gerät erkannt …</div><div class="prog"><div id="pg"></div></div>
+    <p class="note">Beim ersten Mal wird das deutsche Sprachmodell (ca. 15 MB) geladen. Danach geht es schneller und auch offline.</p>`);
+  ocrProgress=p=>{const e=$("#pg");if(e)e.style.width=Math.round(p*100)+"%"};
+  let file,res;
+  try{file=item.file||await store.getFile(join("Eingang",item.name));file=await prepImage(file);res=await extract(file)}
+  catch(err){
+    openDrawer(`${dhead("Fehler",item.name)}<div class="warnbox">${esc(err.message)}</div><div class="row-actions"><button class="btn" type="button" data-act="qnext">Weiter</button>${file?`<button class="btn ghost" type="button" data-act="qmanual">Ohne Texterkennung erfassen</button>`:""}</div>`);
+    reviewCtx={item,file,res:{text:"",preview:null},p:{cat:"Sonstiges",date:todayISO(),next:[],unsure:{}}};return;
+  }
+  reviewForm({item,file,res,p:parseDoc(res.text)});
+}
+let reviewCtx=null;
+function reviewForm(ctx){
+  reviewCtx=ctx;const {item,res,p}=ctx;const edit=!!ctx.doc;
+  const vid=edit?ctx.vid:(cur()&&!cur().archived?cur().id:(activeVehicles()[0]||akte.vehicles[0]).id);
+  const hint=k=>p.unsure&&p.unsure[k]?`<span class="hint">unsicher, bitte prüfen</span>`:"";
+  openDrawer(`${dhead(`${edit?"Beleg bearbeiten":"Datenblatt · bitte prüfen und korrigieren"}${!edit&&queue.length?` · noch ${queue.length} weitere`:""}`,item.name)}
+  <div class="review"><div class="pv" id="pv">${res&&res.preview?"":`<p class="note">Keine Vorschau</p>`}</div>
+  <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+    <form class="form" id="dform">
+      <label for="d_v">Fahrzeug</label><select id="d_v">${akte.vehicles.filter(x=>!x.archived||x.id===vid).map(x=>`<option value="${x.id}" ${x.id===vid?"selected":""}>${esc(x.name)}${x.plate?" ("+esc(x.plate)+")":""}</option>`).join("")}</select>
+      <label for="d_cat">Art</label><select id="d_cat">${CATS.map(c=>`<option ${c===p.cat?"selected":""}>${c}</option>`).join("")}</select>${hint("cat")}
+      <label for="d_date">Datum</label><input id="d_date" type="date" value="${esc(p.date)}">${hint("date")}
+      <label for="d_title">Leistung</label><input id="d_title" value="${esc(p.title)}" placeholder="z. B. Inspektion, Ölwechsel">${hint("title")}
+      <label for="d_ws">Aussteller</label><input id="d_ws" value="${esc(p.workshop)}">${hint("workshop")}
+      <label for="d_km">km-Stand</label><input id="d_km" type="number" inputmode="numeric" min="0" value="${esc(p.km)}">${hint("km")}
+      <label for="d_cost">Betrag (€)</label><input id="d_cost" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(p.cost)}">${hint("cost")}
+      ${(()=>{const vv=akte.vehicles.find(x=>x.id===vid);const od=(vv&&vv.damages||[]).filter(x=>isOpenDmg(x)||(ctx.doc&&x.repairDocId===ctx.doc.id));return od.length?`<label for="d_dmg">Repariert Schaden</label><select id="d_dmg"><option value="">– keiner –</option>${od.map(x=>`<option value="${x.id}" ${ctx.doc&&x.repairDocId===ctx.doc.id?"selected":""}>${esc(x.title)} (${dfmt(x.date)})</option>`).join("")}</select>`:""})()}
+      <div class="nextrows"><span class="label">Nächste Termine aus diesem Beleg</span><div id="nrows"></div><button class="btn ghost sm" type="button" data-act="nadd" style="align-self:flex-start">+ Termin</button>
+      <p class="note">Bezeichnung · fällig am · oder bei km. Geschätzte Werte (z. B. HU + 24 Monate) bitte mit dem Beleg abgleichen.</p></div>
+    </form>
+    ${res&&res.text?`<details><summary>Erkannter Text (${esc(res.method||"")})</summary><pre>${esc(res.text.slice(0,6000))}</pre></details>`:""}
+    <div class="row-actions"><button class="btn" type="button" data-act="dsave">${edit?"Speichern":"In Akte übernehmen"}</button>
+      ${edit?`<button class="btn ghost" type="button" data-act="close">Abbrechen</button><button class="btn danger" type="button" data-act="ddel" style="margin-left:auto">Beleg löschen</button>`:`<button class="btn ghost" type="button" data-act="qskip">Überspringen</button>`}</div>
+  </div></div>`);
+  if(res&&res.preview) $("#pv").appendChild(res.preview);
+  (p.next||[]).forEach(n=>addNextRow(n));
+}
+function addNextRow(n={label:"",date:"",km:""}){
+  const d=document.createElement("div");d.className="nextrow";
+  d.innerHTML=`<input aria-label="Bezeichnung" class="n_l" value="${esc(n.label)}" placeholder="z. B. HU / AU" list="nlabels"><input aria-label="Fällig am" class="n_d" type="date" value="${esc(n.date)}"><input aria-label="oder bei km" class="n_k" type="number" inputmode="numeric" value="${esc(n.km)}" placeholder="km"><button class="btn danger sm" type="button" data-act="nrm" aria-label="Termin entfernen">×</button>`;
+  $("#nrows").appendChild(d);
+  if(!$("#nlabels")){const dl=document.createElement("datalist");dl.id="nlabels";dl.innerHTML=["HU / AU","Inspektion","Ölwechsel","Zahnriemen + Wasserpumpe","Bremsflüssigkeit","Reifenwechsel","Klimaservice","Versicherung"].map(x=>`<option value="${x}">`).join("");document.body.appendChild(dl)}
+}
+function readReview(){
+  const g=id=>$("#"+id).value.trim();
+  const next=[...document.querySelectorAll("#nrows .nextrow")].map(r=>({label:r.querySelector(".n_l").value.trim(),date:r.querySelector(".n_d").value,km:r.querySelector(".n_k").value?+r.querySelector(".n_k").value:""})).filter(n=>n.label&&n.date);
+  return {dmg:$("#d_dmg")?$("#d_dmg").value:"",vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
+}
+async function saveReview(){
+  const f=readReview();
+  if(!f.date){toast("Bitte ein Datum eintragen.");return}
+  const fields={cat:f.cat,date:f.date,title:f.title,workshop:f.workshop,km:f.km,cost:f.cost,next:f.next};
+  if(reviewCtx.doc){
+    const docId=reviewCtx.doc.id;let moved=false;
+    await mutate(a=>{
+      let d=null,from=null;for(const x of a.vehicles){const y=x.docs.find(z=>z.id===docId);if(y){d=y;from=x;break}}
+      if(!d) throw new Error("Beleg wurde inzwischen auf einem anderen Gerät gelöscht.");
+      Object.assign(d,fields);
+      const to=a.vehicles.find(x=>x.id===f.vid);
+      if(to&&to!==from){from.docs=from.docs.filter(z=>z!==d);to.docs.push(d);moved=true}
+      linkDamage(a,f,docId);
+    });
+    if(moved) toast("Hinweis: Die Datei bleibt im Ordner des ursprünglichen Fahrzeugs.");
+  }else{
+    const {item,file}=reviewCtx;
+    const v=V(f.vid);
+    const ext=(file.name.split(".").pop()||"bin").toLowerCase();
+    const dir=vFolder(v);
+    const name=await uniqueName(dir,`${f.date}_${f.cat.replace("/","-")}_${sanitize(f.workshop||"Beleg").replace(/ /g,"-").slice(0,28)}.${ext}`);
+    await store.write(join(dir,name),file);
+    await mutate(a=>{
+      const x=a.vehicles.find(y=>y.id===f.vid);if(!x) throw new Error("Fahrzeug nicht gefunden.");
+      const nid=uid();x.docs.push({id:nid,...fields,file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);
+      if(f.km&&(!x.km||f.km>x.km)) x.km=f.km;
+    });
+    if(item.fromInbox){try{await store.remove(join("Eingang",item.name))}catch(e){toast("Datei im Eingang konnte nicht entfernt werden. Bitte manuell löschen.")}}
+  }
+  ui.vid=f.vid;
+  await scanInbox();
+  if(reviewCtx.doc){closeDrawer();render();toast("Gespeichert.")}
+  else{toast("In Akte übernommen.");render();nextInQueue()}
+}
+function linkDamage(a,f,docId){
+  for(const x of a.vehicles) for(const dm of (x.damages||[])){
+    if(dm.repairDocId===docId&&dm.id!==f.dmg){dm.repairDocId=""}
+    if(dm.id===f.dmg){dm.status="repariert";dm.repairDocId=docId;dm.fixed=f.date;dm.cost=f.cost;dm.reason=""}
+  }
+}
+async function deleteDoc(d){
+  try{const n=d.file.split("/").pop();await store.ensureDir("_Papierkorb");await store.copy(d.file,join("_Papierkorb",await uniqueName("_Papierkorb",n)));await store.remove(d.file)}catch(e){}
+  await mutate(a=>{for(const x of a.vehicles) x.docs=x.docs.filter(z=>z.id!==d.id)});
+  closeDrawer();render();toast("Beleg gelöscht. Die Datei liegt im Ordner _Papierkorb.");
+}
+async function viewDoc(d){
+  openDrawer(`${dhead(`${esc(d.cat)} · ${dfmt(d.date)}`,d.title||d.cat)}
+    <div class="facts"><span>${esc(d.workshop)}</span>${d.km?`<span>km <b>${kmf(d.km)}</b></span>`:""}${d.cost!==""&&d.cost!=null?`<span>Betrag <b>${eur(d.cost)}</b></span>`:""}</div>
+    ${(()=>{const dm=akte.vehicles.flatMap(x=>x.damages||[]).find(x=>x.repairDocId===d.id);return dm?`<div class="infobox">Reparatur zum Schaden <b>${esc(dm.title)}</b> vom ${dfmt(dm.date)}</div>`:""})()}
+    <div class="row-actions" id="vacts"><button class="btn ghost sm" type="button" data-act="dedit" data-id="${d.id}">Bearbeiten</button></div>
+    <div class="viewer" id="vw"><div class="spinner">Beleg wird geladen …</div></div>
+    <p class="file">${esc(d.file)}</p>`);
+  try{
+    const f=await store.getFile(d.file);if(!$("#vw")) return;
+    const url=URL.createObjectURL(f);
+    const acts=$("#vacts");
+    acts.insertAdjacentHTML("beforeend",`<a class="btn ghost sm" href="${url}" download="${esc(f.name)}">Herunterladen</a>`);
+    if(store.fileLink){const l=await store.fileLink(d.file);if(l&&$("#vacts")) acts.insertAdjacentHTML("beforeend",`<a class="btn ghost sm" href="${l}" target="_blank" rel="noopener">In Drive öffnen</a>`)}
+    const vw=$("#vw");vw.innerHTML="";
+    if(/\.pdf$/i.test(d.file)||f.type==="application/pdf"){
+      await initPdf();const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
+      const scale=Math.min(2,Math.max(1,(vw.clientWidth||600)/600*1.5));
+      for(let i=1;i<=Math.min(pdf.numPages,15);i++){if(!$("#vw"))return;vw.appendChild(await renderPdfPage(pdf,i,scale))}
+      if(pdf.numPages>15) vw.insertAdjacentHTML("beforeend",`<p class="note">Weitere Seiten: bitte herunterladen.</p>`);
+    }else{const img=new Image();img.alt=d.title||"Beleg";img.src=url;vw.appendChild(img)}
+  }catch(err){const vw=$("#vw");if(vw) vw.innerHTML=`<div class="warnbox">Datei nicht gefunden oder nicht lesbar: ${esc(err.message)}</div>`}
+}
+async function editDoc(d){
+  let preview=null;
+  try{const f=await store.getFile(d.file);if(/\.pdf$/i.test(d.file)){await initPdf();const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;preview=await renderPdfPage(pdf,1,1.4)}else{preview=new Image();preview.src=URL.createObjectURL(f)}}catch(err){}
+  const owner=akte.vehicles.find(x=>x.docs.includes(d));
+  reviewForm({doc:d,vid:owner?owner.id:ui.vid,item:{name:d.file.split("/").pop()},res:{preview},p:{...d,next:d.next||[],unsure:{}}});
+}
+
+/* Verkaufsmappe */
+function summaryHTML(v,sel){
+  const lastHU=dues(v).find(d=>d.label==="HU / AU");
+  const rows=sel.filter(d=>d.cat!=="Zulassung").map(d=>`<tr><td>${dfmt(d.date)}</td><td style="text-align:right">${d.km?Number(d.km).toLocaleString("de-DE"):"–"}</td><td>${esc(d.cat)}</td><td>${esc(d.title)}</td><td>${esc(d.workshop)}</td>${SALE.prices?`<td style="text-align:right">${eur(d.cost)}</td>`:""}<td style="font-size:11px;color:#666">${esc(d._out||d.file.split("/").pop())}</td></tr>`).join("");
+  return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fahrzeug-Historie ${esc(v.name)}</title>
+<style>body{font-family:system-ui,Segoe UI,sans-serif;color:#111;background:#fff;margin:32px;font-size:13px}h1{font-size:24px;margin:0 0 4px}.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;margin-top:16px}th,td{border-bottom:1px solid #ccc;padding:6px 8px;text-align:left;vertical-align:top}th{font-size:11px;text-transform:uppercase;color:#555}.facts{color:#444;display:flex;gap:6px 18px;flex-wrap:wrap}@media (max-width:600px){body{margin:16px}}@media print{body{margin:12mm}}</style></head><body>
+<h1>Fahrzeug-Historie: ${esc(v.name)}</h1>
+<div class="facts">${v.plate?`<span>Kennzeichen ${esc(v.plate)}</span>`:""}${v.fin?`<span>FIN ${esc(v.fin)}</span>`:""}<span>Erstzulassung ${mfmt(v.ez)}</span><span>Kilometerstand ${kmf(v.km)}</span>${lastHU?`<span>Nächste HU ${mfmt(lastHU.date)}</span>`:""}<span>Stand ${dfmt(todayISO())}</span></div>
+<div class="tw"><table><thead><tr><th>Datum</th><th style="text-align:right">km</th><th>Art</th><th>Leistung</th><th>Werkstatt / Prüfstelle</th>${SALE.prices?`<th style="text-align:right">Betrag</th>`:""}<th>Datei</th></tr></thead><tbody>${rows}</tbody></table></div>
+<p style="color:#666;margin-top:16px">Alle aufgeführten Belege liegen als Datei in diesem Ordner.</p></body></html>`;
+}
+async function makeSale(){
+  const v=cur();const sel=v.docs.filter(d=>SALE.cats[d.cat]).sort((a,b)=>a.date.localeCompare(b.date));
+  openDrawer(`${dhead("Verkaufsmappe",v.name)}<div class="spinner" id="sst">Ordner wird erstellt …</div>`,true);
+  let dname=`${vFolder(v)}_Verkaufsmappe_${todayISO()}`,k=2;const base=dname;
+  while(await store.dirExists(dname)) dname=base+"_"+k++;
+  await store.ensureDir(dname);
+  let ok=0;const miss=[];const outNames={};
+  for(const d of sel){
+    const st=$("#sst");if(st) st.textContent=`Kopiere Belege … ${ok+miss.length+1} von ${sel.length}`;
+    try{const n=await uniqueName(dname,d.file.split("/").pop());await store.copy(d.file,join(dname,n));outNames[d.id]=n;ok++}catch(e){miss.push(d.file)}
+  }
+  const selOut=sel.map(d=>({...d,_out:outNames[d.id]}));
+  await store.write(join(dname,"00_Uebersicht.html"),new Blob([summaryHTML(v,selOut)],{type:"text/html"}));
+  const link=store.folderLink?await store.folderLink(dname):null;
+  openDrawer(`${dhead("Verkaufsmappe erstellt",dname)}
+    <p>${ok} Belege und die Übersicht wurden kopiert.${miss.length?` <b>${miss.length} Dateien fehlten.</b>`:""}</p>
+    ${store.shareFolder?`<div class="panel"><h2>Link für den Käufer</h2><p class="note">Jeder mit dem Link kann den Ordner ansehen, aber nichts ändern. Du kannst die Freigabe in Google Drive jederzeit wieder entfernen.</p>
+      <div id="shareout"></div><div class="row-actions"><button class="btn" type="button" data-act="share" data-dir="${esc(dname)}">Link erstellen</button>${link?`<a class="btn ghost" href="${link}" target="_blank" rel="noopener">In Drive öffnen</a>`:""}</div></div>`
+    :`<p class="note">Der Ordner liegt in „${esc(store.label)}“.${store.kind==="device"?" Auf diesem Gerät gespeichert: Zum Weitergeben besser Google Drive verwenden.":""}</p>`}
+    <div class="row-actions"><button class="btn ghost" type="button" data-act="close">Fertig</button></div>`,true);
+}
+async function shareSale(dir){
+  const url=await store.shareFolder(dir);
+  $("#shareout").innerHTML=`<p class="sharelink">${esc(url)}</p><div class="row-actions">${navigator.share?`<button class="btn" type="button" data-act="shareSend" data-url="${esc(url)}">Teilen …</button>`:""}<button class="btn ghost" type="button" data-act="copy" data-url="${esc(url)}">Link kopieren</button></div>`;
+}
+
+/* ===================== Ereignisse ===================== */
+document.addEventListener("click",async e=>{
+  if(e.target.id==="ov"){closeDrawer();queue=[];return}
+  const b=e.target.closest("[data-v],[data-tab],[data-filter],[data-act]");if(!b)return;
+  if(b.dataset.v!=null){ui.vid=b.dataset.v;ui.filter="Alle";if(ui.vid!==ALL&&ui.tab==="verkauf"&&false)ui.tab="uebersicht";closeDrawer();render();scrollTo(0,0);return}
+  if(b.dataset.tab){ui.tab=b.dataset.tab;render();return}
+  if(b.dataset.filter){ui.filter=b.dataset.filter;render();return}
+  const a=b.dataset.act, v=akte?cur():null;
+  try{
+  switch(a){
+    case "drive": b.disabled=true;try{await connectDrive()}catch(err){renderWelcome(err.message)}return;
+    case "reauth": try{await requestToken();render();toast("Wieder verbunden.");refresh()}catch(err){toast(err.message)}return;
+    case "local": return reopenLocal();
+    case "pick": return pickFolder();
+    case "device": return openDevice();
+    case "switch": store=null;akte=null;LS.set("fa.mode",null);closeDrawer();renderWelcome();return;
+    case "setsave": LS.set("fa.clientId",$("#s_cid").value.trim()||null);LS.set("fa.folder",$("#s_fold").value.trim()||null);renderWelcome();toast("Gespeichert.");return;
+    case "logout": {const t=storedToken();if(t&&window.google&&google.accounts&&google.accounts.oauth2) google.accounts.oauth2.revoke(t,()=>{});gToken=null;LS.set("fa.tok",null);LS.set("fa.authed",null);renderWelcome();toast("Abgemeldet.");return}
+    case "toggleArch": ui.showArchive=!ui.showArchive;render();return;
+    case "vnew": return vehicleForm(null);
+    case "vedit": return vehicleForm(v);
+    case "vsave": b.disabled=true;try{await saveVehicle()}finally{b.disabled=false}return;
+    case "vdel":
+      if(b.dataset.armed!=="1"){b.dataset.armed="1";b.textContent="Wirklich löschen? Belegdateien bleiben im Ordner.";return}
+      {const id=$("#vform").dataset.id;await mutate(x=>{x.vehicles=x.vehicles.filter(y=>y.id!==id)});ui.vid=defaultVid();closeDrawer();render();return}
+    case "close": closeDrawer();if(queue.length){queue=[]}render();return;
+    case "camera": return pickFiles(true);
+    case "upload": return pickFiles(false);
+    case "rescan": await scanInbox();render();toast(inboxFiles.length?`${inboxFiles.length} Dateien im Eingang.`:"Eingang ist leer.");return;
+    case "inboxall": if(!akte.vehicles.length){toast("Bitte zuerst ein Fahrzeug anlegen.");return} enqueue(inboxFiles.map(n=>({name:n,fromInbox:true})));return;
+    case "qnext": case "qskip": nextInQueue();return;
+    case "qmanual": reviewForm(reviewCtx);return;
+    case "dsave": b.disabled=true;try{await saveReview()}finally{b.disabled=false}return;
+    case "nadd": addNextRow();return;
+    case "nrm": b.closest(".nextrow").remove();return;
+    case "open": {const d=findDoc(b.dataset.id);if(d) viewDoc(d);return}
+    case "dedit": {const d=findDoc(b.dataset.id);if(d) editDoc(d);return}
+    case "ddel": if(b.dataset.armed!=="1"){b.dataset.armed="1";b.textContent="Wirklich löschen?";return} return deleteDoc(reviewCtx.doc);
+    case "gcal": {const key=b.dataset.key,id=v.id;mutate(x=>{const y=x.vehicles.find(z=>z.id===id);if(y){y.cal=y.cal||{};y.cal[key]=true}}).then(()=>setTimeout(render,300)).catch(()=>{});return} // Link öffnet sich normal
+    case "ics": return saveFile(`${sanitize(v.plate||v.name)}_Termine.ics`,new Blob([icsFor(dues(v).map(d=>({v,d})))],{type:"text/calendar"}));
+    case "icsAll": return saveFile(`Fahrzeuge_Termine.ics`,new Blob([icsFor(activeVehicles().flatMap(x=>dues(x).map(d=>({v:x,d}))))],{type:"text/calendar"}));
+    case "mnew": return termForm(v);
+    case "msave": b.disabled=true;try{await saveTerm()}finally{b.disabled=false}return;
+    case "dmnew": return damageForm(v,null);
+    case "dmopen": {const x=(v.damages||[]).find(z=>z.id===b.dataset.id);if(x) damageForm(v,x);return}
+    case "dmsave": b.disabled=true;try{await saveDamage()}finally{b.disabled=false}return;
+    case "dmcam": return pickDamagePhotos(true);
+    case "dmadd": return pickDamagePhotos(false);
+    case "dmrmnew": dmgCtx.pending.splice(+b.dataset.i,1);renderDmgThumbs();return;
+    case "dmdel": if(b.dataset.armed!=="1"){b.dataset.armed="1";b.textContent="Wirklich löschen? Fotos bleiben im Ordner.";return}
+      {const id=v.id,did=dmgCtx.dmg.id;await mutate(x=>{const y=x.vehicles.find(z=>z.id===id);y.damages=(y.damages||[]).filter(z=>z.id!==did)});closeDrawer();render();toast("Schaden gelöscht.");return}
+    case "dmphoto": {const vw=$("#dmbig");if(vw){vw.innerHTML=`<img src="${b.querySelector("img").src}" alt="">`;vw.hidden=false;vw.scrollIntoView({block:"nearest"})}return}
+    case "mdel": {const id=v.id,mid=b.dataset.id;await mutate(x=>{const y=x.vehicles.find(z=>z.id===id);y.manual=(y.manual||[]).filter(m=>m.id!==mid)});render();return}
+    case "scat": SALE.cats[b.dataset.k]=!SALE.cats[b.dataset.k];render();return;
+    case "sprice": SALE.prices=!SALE.prices;render();return;
+    case "mkSale": b.disabled=true;try{await makeSale()}catch(err){closeDrawer();throw err}finally{b.disabled=false}return;
+    case "share": b.disabled=true;try{await shareSale(b.dataset.dir);b.remove()}finally{b.disabled=false}return;
+    case "shareSend": try{await navigator.share({title:"Fahrzeug-Historie "+(v?v.name:""),url:b.dataset.url})}catch(err){}return;
+    case "copy": try{await navigator.clipboard.writeText(b.dataset.url);toast("Link kopiert.")}catch(err){toast("Bitte den Link markieren und kopieren.")}return;
+    case "viewSum": {const sel=v.docs.filter(d=>SALE.cats[d.cat]).sort((x,y)=>x.date.localeCompare(y.date));const html=summaryHTML(v,sel);
+      openDrawer(`${dhead("Übersicht für Käufer",v.name)}<div class="row-actions"><button class="btn" type="button" data-act="printSum">Drucken / PDF</button><button class="btn ghost" type="button" data-act="dlSum">Herunterladen</button></div><iframe class="sumframe" id="sumf" title="Übersicht"></iframe>`);
+      $("#sumf").srcdoc=html;return}
+    case "printSum": try{$("#sumf").contentWindow.print()}catch(err){toast("Drucken nicht möglich, bitte herunterladen.")}return;
+    case "dlSum": {const sel=v.docs.filter(d=>SALE.cats[d.cat]).sort((x,y)=>x.date.localeCompare(y.date));return saveFile(`Fahrzeug-Historie_${sanitize(v.plate||v.name)}.html`,new Blob([summaryHTML(v,sel)],{type:"text/html"}))}
+  }
+  }catch(err){console.error(err);toast("Fehler: "+err.message)}
+});
+/* Termine planen */
+const TERM_LABELS=["HU / AU","Inspektion","Ölwechsel","Zahnriemen + Wasserpumpe","Bremsflüssigkeit","Reifenwechsel","Klimaservice","Werkstatttermin","Reparatur Schaden"];
+function termForm(v){
+  openDrawer(`${dhead("Termin planen",v.name)}
+    <form class="form" id="mf">
+      <label for="m_l">Was</label><input id="m_l" list="tlabels" placeholder="z. B. Reifenwechsel, Werkstatttermin">
+      <label for="m_d">Datum</label><input id="m_d" type="date" value="${todayISO()}">
+      <label for="m_k">oder bei km</label><input id="m_k" type="number" inputmode="numeric" placeholder="optional">
+      <label for="m_n">Notiz</label><input id="m_n" placeholder="z. B. Autohaus Bergmann, 8:00 Uhr">
+    </form><datalist id="tlabels">${TERM_LABELS.map(x=>`<option value="${x}">`).join("")}</datalist>
+    <div class="row-actions"><button class="btn" type="button" data-act="msave">Termin speichern</button><button class="btn ghost" type="button" data-act="close">Abbrechen</button></div>
+    <p class="note">Der Termin erscheint in der Zeitleiste und unter „Termine“. Dort kannst du ihn mit einem Tipp in den Google Kalender übernehmen.</p>`,true);
+  $("#m_l").focus();
+}
+async function saveTerm(){
+  const l=$("#m_l").value.trim(),d=$("#m_d").value,km=$("#m_k").value?+$("#m_k").value:"",note=$("#m_n").value.trim(),id=cur().id;
+  if(!l||!d){toast("Bitte angeben, was ansteht, und ein Datum.");return}
+  await mutate(x=>{const y=x.vehicles.find(z=>z.id===id);y.manual=y.manual||[];y.manual.push({id:uid(),label:l,date:d,km,note})});
+  closeDrawer();render();toast("Termin gespeichert.");
+}
+
+/* Schäden */
+const DMG_WHERE=["Front","Heck","Links","Rechts","Dach","Scheiben","Innenraum","Motor / Technik","Unterboden","Sonstiges"];
+function schaeden(v){
+  const list=[...(v.damages||[])].sort((a,b)=>(!isOpenDmg(a))-(!isOpenDmg(b))||b.date.localeCompare(a.date));
+  return `<div class="panel"><h2>Schäden <span>Kratzer, Dellen, Steinschlag, Defekte – mit Fotos</span></h2>
+    <div class="row-actions"><button class="btn" type="button" data-act="dmnew">${ICON.cam}Schaden erfassen</button></div>
+    ${list.length?`<div class="dlist">${list.map(x=>{const st=dmgStatus(x);const rd=x.repairDocId&&v.docs.find(d=>d.id===x.repairDocId);return `<button class="dcard" type="button" data-act="dmopen" data-id="${x.id}"><span class="top"><span><span class="cat">${esc(x.where||"Schaden")}</span><span class="due-d">${dfmt(x.date)}${x.km?" · "+kmf(x.km):""}</span></span><span class="pill ${st.cls}">${st.txt}</span></span><span class="due-t">${esc(x.title)}</span>${x.desc?`<span class="due-d">${esc(x.desc.slice(0,140))}</span>`:""}${x.status==="nicht repariert"&&x.reason?`<span class="due-d"><b>Begründung:</b> ${esc(x.reason)}</span>`:""}${rd?`<span class="due-d">Reparatur-Beleg: ${esc(rd.title||rd.cat)} (${dfmt(rd.date)}, ${eur(rd.cost)})</span>`:""}<span class="due-d">${(x.photos||[]).length} Foto(s)${!rd&&x.cost!==""&&x.cost!=null?" · Reparatur "+eur(x.cost):""}</span></button>`}).join("")}</div>`
+    :`<p class="note">Noch keine Schäden erfasst. Fotografiere einen Schaden direkt, wenn er passiert. Das hilft bei Versicherung, Werkstatt und Verkauf.</p>`}</div>`;
+}
+let dmgCtx=null;
+function damageForm(v,dmg){
+  const isNew=!dmg;dmg=dmg||{date:todayISO(),km:v.km||"",title:"",where:"",desc:"",status:"offen",fixed:"",cost:"",photos:[]};
+  dmgCtx={vid:v.id,dmg:isNew?null:dmg,pending:[]};
+  openDrawer(`${dhead(isNew?"Schaden erfassen":"Schaden",isNew?v.name:dmg.title)}
+    <div class="row-actions"><button class="btn" type="button" data-act="dmcam">${ICON.cam}Foto aufnehmen</button><button class="btn ghost" type="button" data-act="dmadd">Fotos wählen</button></div>
+    <div class="thumbs" id="dmthumbs"></div><div class="viewer" id="dmbig" hidden></div>
+    <form class="form" id="dmf">
+      <label for="dm_t">Was</label><input id="dm_t" value="${esc(dmg.title)}" placeholder="z. B. Delle Schiebetür, Steinschlag">
+      <label for="dm_w">Stelle</label><select id="dm_w"><option value="">–</option>${DMG_WHERE.map(x=>`<option ${x===dmg.where?"selected":""}>${x}</option>`).join("")}</select>
+      <label for="dm_d">Entstanden am</label><input id="dm_d" type="date" value="${esc(dmg.date)}">
+      <label for="dm_k">km-Stand</label><input id="dm_k" type="number" inputmode="numeric" value="${esc(dmg.km)}">
+      <label for="dm_x">Beschreibung</label><textarea id="dm_x" rows="3" placeholder="Hergang, Größe, Gegner/Versicherung …">${esc(dmg.desc)}</textarea>
+      <label for="dm_s">Status</label><select id="dm_s">${["offen","repariert","nicht repariert"].map(o=>`<option value="${o}" ${(dmg.status||"offen")===o?"selected":""}>${o}</option>`).join("")}</select>
+      <div class="frow" data-st="repariert" style="display:contents">
+        <label for="dm_r">Reparatur-Beleg</label><select id="dm_r"><option value="">– kein Beleg verknüpft –</option>${[...v.docs].sort((a,b)=>b.date.localeCompare(a.date)).map(d=>`<option value="${d.id}" ${d.id===dmg.repairDocId?"selected":""}>${dfmt(d.date)} · ${esc(d.title||d.cat)} · ${eur(d.cost)}</option>`).join("")}</select>
+        <span></span><span class="note">Werkstattrechnung zuerst als Beleg einlesen (dort kannst du den Schaden auch direkt auswählen). Datum und Kosten werden übernommen.</span>
+        <label for="dm_f">Repariert am</label><input id="dm_f" type="date" value="${esc(dmg.fixed)}">
+        <label for="dm_c">Reparaturkosten (€)</label><input id="dm_c" type="number" inputmode="decimal" step="0.01" value="${esc(dmg.cost)}">
+      </div>
+      <div class="frow" data-st="nicht repariert" style="display:contents">
+        <label for="dm_reason">Begründung (Pflicht)</label><textarea id="dm_reason" rows="3" placeholder="z. B. nur optisch, Reparatur unwirtschaftlich, Restwert zu gering, Ersatzteil nicht lieferbar …">${esc(dmg.reason||"")}</textarea>
+        <label for="dm_rd">Entschieden am</label><input id="dm_rd" type="date" value="${esc(dmg.decided||"")}">
+      </div>
+    </form>
+    <div class="row-actions"><button class="btn" type="button" data-act="dmsave">Speichern</button><button class="btn ghost" type="button" data-act="close">Abbrechen</button>${!isNew?`<button class="btn danger" type="button" data-act="dmdel" style="margin-left:auto">Löschen</button>`:""}</div>
+    <p class="note">Fotos werden im Fahrzeugordner unter <b>Schaeden</b> gespeichert. Die Werkstattrechnung zur Reparatur legst du wie gewohnt als Beleg ab.</p>`,true);
+  const sync=()=>{const st=$("#dm_s").value;document.querySelectorAll("#dmf .frow").forEach(r=>r.hidden=r.dataset.st!==st)};
+  $("#dm_s").onchange=sync;sync();
+  $("#dm_r").onchange=()=>{const d=V(dmgCtx.vid).docs.find(x=>x.id===$("#dm_r").value);if(d){if(!$("#dm_f").value)$("#dm_f").value=d.date;if($("#dm_c").value==="")$("#dm_c").value=d.cost}};
+  renderDmgThumbs();
+}
+const isOpenDmg=x=>!x.status||x.status==="offen";
+function dmgStatus(x){if(x.status==="repariert")return {cls:"ok",txt:"repariert"+(x.fixed?" "+mfmt(x.fixed):"")};if(x.status==="nicht repariert")return {cls:"warn",txt:"nicht repariert"};return {cls:"crit",txt:"offen"}}
+async function renderDmgThumbs(){
+  const box=$("#dmthumbs");if(!box) return;
+  const saved=(dmgCtx.dmg&&dmgCtx.dmg.photos)||[];
+  box.innerHTML=saved.map((p,i)=>`<button class="thumb" type="button" data-act="dmphoto" data-p="${esc(p)}"><img alt="Foto ${i+1}" data-src="${esc(p)}"></button>`).join("")+
+    dmgCtx.pending.map((f,i)=>`<span class="thumb new"><img alt="neues Foto" src="${URL.createObjectURL(f)}"><button type="button" class="rm" data-act="dmrmnew" data-i="${i}" aria-label="Foto entfernen">×</button></span>`).join("")||`<p class="note">Noch keine Fotos.</p>`;
+  for(const img of box.querySelectorAll("img[data-src]")){try{const f=await store.getFile(img.dataset.src);img.src=URL.createObjectURL(f)}catch(e){img.alt="Foto fehlt"}}
+}
+function pickDamagePhotos(camera){
+  const i=document.createElement("input");i.type="file";i.accept="image/*";if(camera)i.setAttribute("capture","environment");else i.multiple=true;
+  i.style.display="none";document.body.appendChild(i);
+  i.onchange=async()=>{const fs=[...i.files];i.remove();for(const f of fs){try{dmgCtx.pending.push(await prepImage(f))}catch(e){toast(e.message)}}renderDmgThumbs()};
+  i.click();
+}
+async function saveDamage(){
+  const g=id=>$("#"+id).value.trim();
+  if(!g("dm_t")){toast("Bitte kurz beschreiben, was beschädigt ist.");return}
+  const v=V(dmgCtx.vid);const date=g("dm_d")||todayISO();
+  const dir=join(vFolder(v),"Schaeden");const paths=[];
+  for(const f of dmgCtx.pending){const ext=(f.name.split(".").pop()||"jpg").toLowerCase();const n=await uniqueName(dir,`${date}_${sanitize(g("dm_t")).replace(/ /g,"-").slice(0,28)}.${ext}`);await store.write(join(dir,n),f);paths.push(join(dir,n))}
+  const fields={title:g("dm_t"),where:g("dm_w"),date,km:g("dm_k")?+g("dm_k"):"",desc:$("#dm_x").value.trim(),status:g("dm_s"),fixed:"",cost:"",repairDocId:"",reason:"",decided:""};
+  if(fields.status==="repariert"){fields.fixed=g("dm_f")||todayISO();fields.cost=g("dm_c")!==""?+g("dm_c"):"";fields.repairDocId=g("dm_r")}
+  if(fields.status==="nicht repariert"){fields.reason=$("#dm_reason").value.trim();fields.decided=g("dm_rd")||todayISO();if(!fields.reason){toast("Bitte begründen, warum nicht repariert wird.");$("#dm_reason").focus();return}}
+  const did=dmgCtx.dmg?dmgCtx.dmg.id:uid();
+  await mutate(a=>{const y=a.vehicles.find(z=>z.id===dmgCtx.vid);y.damages=y.damages||[];let x=y.damages.find(z=>z.id===did);
+    if(!x){x={id:did,photos:[],added:todayISO()};y.damages.push(x)}Object.assign(x,fields);x.photos=[...(x.photos||[]),...paths]});
+  closeDrawer();render();toast("Schaden gespeichert.");
+}
+
+function findDoc(id){for(const x of akte.vehicles){const d=x.docs.find(z=>z.id===id);if(d)return d}return null}
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("#ov")){closeDrawer();queue=[];render()}if(e.key==="Enter"&&e.target.matches("label[for=zbfile]"))$("#zbfile").click()});
+document.addEventListener("dragover",e=>{const d=e.target.closest&&e.target.closest("#drop");if(d){e.preventDefault();d.classList.add("over")}});
+document.addEventListener("dragleave",e=>{const d=e.target.closest&&e.target.closest("#drop");if(d)d.classList.remove("over")});
+document.addEventListener("drop",e=>{const d=e.target.closest&&e.target.closest("#drop");if(!d)return;e.preventDefault();d.classList.remove("over");if(!akte.vehicles.length){toast("Bitte zuerst ein Fahrzeug anlegen.");return}enqueue([...e.dataTransfer.files].map(f=>({name:f.name,file:f})))});
+let lastRefresh=0;
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&Date.now()-lastRefresh>15000){lastRefresh=Date.now();refresh()}});
+
+/* ===================== Start ===================== */
+if("serviceWorker" in navigator && location.protocol==="https:" || location.hostname==="localhost"){
+  if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+}
+(async function start(){
+  const mode=LS.get("fa.mode");
+  try{
+    if(mode==="drive"&&clientId()&&storedToken()) return await connectDrive();
+    if(mode==="device") return await openDevice();
+  }catch(e){return renderWelcome(e.message)}
+  renderWelcome();
+})();
+</script>
+</body>
+</html>
