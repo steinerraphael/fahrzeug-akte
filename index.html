@@ -900,7 +900,7 @@ function belege(v){
   const list=[...v.docs].filter(d=>ui.filter==="Alle"||d.cat===ui.filter).sort((a,b)=>b.date.localeCompare(a.date));
   const used=CATS.filter(c=>v.docs.some(d=>d.cat===c));
   return `<div class="drop" id="drop"><div><strong>Beleg fotografieren oder PDF wählen</strong><p>Mehrere Dateien gleichzeitig möglich. Die Texterkennung läuft auf diesem Gerät, du prüfst danach die Felder.</p></div>
-    <div class="row-actions"><button class="btn" type="button" data-act="camera">${ICON.cam}Foto</button><button class="btn ghost" type="button" data-act="upload">Dateien wählen</button><button class="btn ghost" type="button" data-act="rescan">Eingang prüfen</button></div></div>
+    <div class="row-actions"><button class="btn" type="button" data-act="camera">${ICON.cam}Foto</button><button class="btn ghost" type="button" data-act="upload">Dateien wählen</button><button class="btn ghost" type="button" data-act="rescan">Eingang prüfen</button><button class="btn ghost" type="button" data-act="analyze">Bestehende Belege analysieren</button></div></div>
   <div class="filters">${["Alle",...used].map(c=>`<button class="chip" type="button" data-filter="${c}" aria-pressed="${ui.filter===c}">${c}</button>`).join("")}</div>
   ${list.length?`<div class="tablewrap"><table><thead><tr><th>Datum</th><th>Art</th><th>Leistung</th><th>Aussteller</th><th class="num">km</th><th class="num">Betrag</th><th>Datei</th><th></th></tr></thead><tbody>
   ${list.map(d=>`<tr><td>${dfmt(d.date)}</td><td><span class="cat">${esc(d.cat)}</span></td><td>${esc(d.title)}</td><td>${esc(d.workshop)}</td><td class="num">${d.km?Number(d.km).toLocaleString("de-DE"):"–"}</td><td class="num">${eur(d.cost)}</td>
@@ -1090,7 +1090,7 @@ async function saveReview(){
     await store.write(join(dir,name),file);
     await mutate(a=>{
       const x=a.vehicles.find(y=>y.id===f.vid);if(!x) throw new Error("Fahrzeug nicht gefunden.");
-      const nid=uid();x.docs.push({id:nid,...fields,qr:(reviewCtx.res&&reviewCtx.res.qr)||[],hash:item.hash||"",file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);
+      const nid=uid();x.docs.push({id:nid,...fields,qr:(reviewCtx.res&&reviewCtx.res.qr)||[],hash:item.hash||"",text:((reviewCtx.res&&reviewCtx.res.text)||"").slice(0,6000),analyzed:todayISO(),file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);
       if(f.km&&(!x.km||f.km>x.km)) x.km=f.km;
     });
     if(item.fromInbox){try{await store.remove(join("Eingang",item.name))}catch(e){toast("Datei im Eingang konnte nicht entfernt werden. Bitte manuell löschen.")}}
@@ -1234,6 +1234,9 @@ document.addEventListener("click",async e=>{
     case "dsave": b.disabled=true;try{await saveReview()}finally{b.disabled=false}return;
     case "nadd": addNextRow();return;
     case "defadd": addDefRow();return;
+    case "analyze": if(!v.docs.length){toast("Noch keine Belege.");return} return analyzeVehicle(v,false);
+    case "anastop": anaCancel=true;b.textContent="Wird abgebrochen …";return;
+    case "anaapply": b.disabled=true;try{await applyAnalysis()}finally{b.disabled=false}return;
     case "defrescan": {b.disabled=true;b.textContent="Wird ausgelesen …";try{const f=await prepImage(await store.getFile(reviewCtx.doc.file));const r=await extract(f);reviewCtx.res.text=r.text;const ds=parseDefects(r.text);
       const have=[...document.querySelectorAll("#defrows .df_x")].map(x=>x.value.toLowerCase());ds.filter(x=>!have.includes(x.text.toLowerCase())).forEach(x=>addDefRow(x,x.sev!=="Hinweis"));
       toast(ds.length?`${ds.length} Einträge gefunden. Angehakte werden beim Speichern als Schaden angelegt.`:"Keine Mängel im Text gefunden.")}catch(err){toast(err.message)}b.remove();return}
@@ -1360,6 +1363,68 @@ async function saveDamage(){
   await mutate(a=>{const y=a.vehicles.find(z=>z.id===dmgCtx.vid);y.damages=y.damages||[];let x=y.damages.find(z=>z.id===did);
     if(!x){x={id:did,photos:[],added:todayISO()};y.damages.push(x)}Object.assign(x,fields);x.photos=[...(x.photos||[]),...paths]});
   closeDrawer();render();toast("Schaden gespeichert.");
+}
+
+/* Bestehende Belege nachträglich analysieren */
+let anaCancel=false, anaState=null;
+const keyWords=t=>String(t).toLowerCase().split(/[^a-zäöüß]+/).filter(w=>w.length>=6&&!/^(hinten|vorne|rechts|links|leicht|undicht|defekt|angerostet|erneuert|mangel|mängel)$/.test(w));
+const mentions=(text,title)=>{const tx=String(text||"").toLowerCase();return keyWords(title).some(w=>tx.includes(w.slice(0,Math.max(6,w.length-2))))};
+async function analyzeVehicle(v,force){
+  anaCancel=false;const docs=[...v.docs];const res={};const errs=[];
+  openDrawer(`${dhead("Belege analysieren",v.name)}<div class="spinner" id="anast">Starte …</div><div class="prog"><div id="pg"></div></div>
+    <p class="note">Jeder Beleg wird aus ${esc(store.tag)} geladen und auf diesem Gerät ausgelesen: Mängel, QR-Codes, Duplikate und passende Reparaturen. Bereits analysierte Belege gehen schnell.</p>
+    <div class="row-actions"><button class="btn ghost" type="button" data-act="anastop">Abbrechen</button></div>`,true);
+  for(let i=0;i<docs.length;i++){
+    if(anaCancel) break;const d=docs[i];
+    const st=$("#anast");if(st) st.textContent=`${i+1} von ${docs.length}: ${d.cat} vom ${dfmt(d.date)}`;const pg=$("#pg");if(pg) pg.style.width=Math.round(i/docs.length*100)+"%";
+    try{
+      if(d.analyzed&&d.hash&&d.text!=null&&!force){res[d.id]={hash:d.hash,text:d.text,qr:d.qr||[]};continue}
+      const f=await store.getFile(d.file);const hash=d.hash||await fileHash(f);
+      const r=await extract(await prepImage(f));res[d.id]={hash,text:(r.text||"").slice(0,6000),qr:r.qr||[]};
+    }catch(e){errs.push(`${d.file}: ${e.message}`)}
+  }
+  await mutate(a=>{const x=a.vehicles.find(z=>z.id===v.id);for(const d of x.docs){const r=res[d.id];if(!r)continue;
+    Object.assign(d,{hash:r.hash,text:r.text,qr:(d.qr&&d.qr.length)?d.qr:r.qr,analyzed:todayISO()});
+    if(d.cat==="HU/AU"&&!(d.defects&&d.defects.length)){const df=parseDefects(r.text);if(df.length)d.defects=df}}});
+  const V2=V(v.id);const f=[];
+  // Duplikate (gleiche Datei)
+  const byHash={};for(const d of V2.docs) if(d.hash) (byHash[d.hash]=byHash[d.hash]||[]).push(d);
+  for(const g of Object.values(byHash)) if(g.length>1){g.sort((a,b)=>(a.added||a.date).localeCompare(b.added||b.date));for(const d of g.slice(1)) f.push({type:"dup",doc:d.id,keep:g[0].id,on:true})}
+  // Mängel ohne Schaden
+  const hus=V2.docs.filter(d=>d.cat==="HU/AU").sort((a,b)=>a.date.localeCompare(b.date));
+  const cand=[];
+  for(const d of hus) (d.defects||[]).forEach((x,i)=>{if(x.sev==="Hinweis")return;if((V2.damages||[]).some(z=>z.sourceDocId===d.id&&z.title===x.text))return;
+    const newer=hus.some(h=>h.date>d.date);const key="new:"+d.id+":"+i;cand.push({key,title:x.text,date:d.date});f.push({type:"def",key,doc:d.id,i,on:!newer,newer})});
+  // Reparatur-Vorschläge
+  const opens=(V2.damages||[]).filter(isOpenDmg).map(z=>({key:z.id,title:z.title,date:z.date})).concat(cand);
+  const dupIds=new Set(f.filter(x=>x.type==="dup").map(x=>x.doc));
+  const reps=V2.docs.filter(d=>!dupIds.has(d.id)&&["Reparatur","Wartung","Inspektion","Reifen","Sonstiges"].includes(d.cat)&&d.text);
+  for(const o of opens){const r=reps.filter(d=>d.date>=o.date&&mentions(d.text+" "+d.title,o.title)).sort((a,b)=>a.date.localeCompare(b.date))[0];if(r) f.push({type:"link",dmg:o.key,doc:r.id,title:o.title,on:true})}
+  anaState={vid:v.id,f};
+  const D=id=>V2.docs.find(z=>z.id===id);
+  const row=(i,html)=>`<label class="dmgpick"><input type="checkbox" class="ana" data-i="${i}" ${f[i].on?"checked":""}><span>${html}</span></label>`;
+  const sec=(t,items)=>items.length?`<div class="panel"><h2>${t} <span>${items.length}</span></h2>${items.join("")}</div>`:"";
+  openDrawer(`${dhead("Analyse fertig",v.name)}
+    <p>${Object.keys(res).length} von ${docs.length} Belegen analysiert.${anaCancel?" Abgebrochen.":""}</p>
+    ${errs.length?`<details><summary>${errs.length} Belege nicht lesbar</summary><pre>${esc(errs.join("\n"))}</pre></details>`:""}
+    ${f.length?"":`<div class="infobox">Nichts gefunden: keine Duplikate, keine offenen HU-Mängel ohne Schaden, keine neuen Verknüpfungen.</div>`}
+    ${sec("Doppelte Belege",f.map((x,i)=>x.type!=="dup"?"":row(i,`<b>${esc(D(x.doc).title||D(x.doc).cat)}</b> (${dfmt(D(x.doc).date)}) ist dieselbe Datei wie der Beleg vom ${dfmt(D(x.keep).date)}<br><span class="due-d">Angehakt: Eintrag entfernen, Datei in _Papierkorb</span>`)).filter(Boolean))}
+    ${sec("HU-Mängel als Schaden anlegen",f.map((x,i)=>{if(x.type!=="def")return "";const d=D(x.doc),m=d.defects[x.i];return row(i,`<b>${esc(m.text)}</b><br><span class="due-d">${esc(m.sev)} · ${esc(d.workshop||"HU")} vom ${dfmt(d.date)}${x.newer?" · es gibt einen neueren HU-Bericht, vermutlich erledigt":""}</span>`)}).filter(Boolean))}
+    ${sec("Reparatur verknüpfen",f.map((x,i)=>{if(x.type!=="link")return "";const d=D(x.doc);return row(i,`<b>${esc(x.title)}</b> → ${esc(d.title||d.cat)} vom ${dfmt(d.date)}${d.cost!==""&&d.cost!=null?" ("+eur(d.cost)+")":""}<br><span class="due-d">Die Rechnung erwähnt diesen Schaden</span>`)}).filter(Boolean))}
+    <div class="row-actions">${f.length?`<button class="btn" type="button" data-act="anaapply">Ausgewähltes übernehmen</button>`:""}<button class="btn ghost" type="button" data-act="close">Schließen</button></div>`,true);
+  if(!f.length) render();
+}
+async function applyAnalysis(){
+  const on=new Set([...document.querySelectorAll(".ana:checked")].map(x=>+x.dataset.i));
+  const {vid,f}=anaState;const sel=f.filter((x,i)=>on.has(i));const drop=[];
+  await mutate(a=>{const v=a.vehicles.find(z=>z.id===vid);v.damages=v.damages||[];const map={};
+    for(const x of sel.filter(x=>x.type==="def")){const d=v.docs.find(z=>z.id===x.doc);const m=d.defects[x.i];const id=uid();map[x.key]=id;
+      v.damages.push({id,title:m.text,where:"",date:d.date,km:d.km,desc:`Mangel aus HU-Bericht (${m.sev})${d.workshop?", "+d.workshop:""}.`,status:"offen",sev:m.sev,sourceDocId:d.id,photos:[],added:todayISO()})}
+    for(const x of sel.filter(x=>x.type==="link")){const id=map[x.dmg]||x.dmg;const dm=v.damages.find(z=>z.id===id);const d=v.docs.find(z=>z.id===x.doc);if(dm&&d){dm.status="repariert";dm.repairDocId=d.id;dm.fixed=d.date;dm.cost="";dm.reason=""}}
+    for(const x of sel.filter(x=>x.type==="dup")){const d=v.docs.find(z=>z.id===x.doc);if(d){drop.push(d.file);v.docs=v.docs.filter(z=>z!==d)}}
+  });
+  for(const p of drop){try{if(!akte.vehicles.some(v=>v.docs.some(d=>d.file===p))){await store.ensureDir("_Papierkorb");await store.copy(p,join("_Papierkorb",await uniqueName("_Papierkorb",p.split("/").pop())));await store.remove(p)}}catch(e){}}
+  closeDrawer();render();toast(`${sel.length} Änderungen übernommen.`);
 }
 
 function findDoc(id){for(const x of akte.vehicles){const d=x.docs.find(z=>z.id===id);if(d)return d}return null}
