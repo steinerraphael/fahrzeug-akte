@@ -156,7 +156,8 @@ td.num,th.num{text-align:right}
 .form input,.form select,.form textarea{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);min-height:36px}
 .form input[type=checkbox]{width:auto;min-height:0}
 .form .hint{grid-column:2;font-size:12px;color:var(--warn);margin-top:-6px}
-.linkbtn{background:none;border:0;padding:0;color:var(--accent,#1d4ed8);text-decoration:underline;cursor:pointer;font:inherit}
+.sb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px 18px}.sb-c{display:flex;flex-direction:column;gap:2px;min-width:0}.sb-v{font-weight:600;overflow-wrap:anywhere}
+.tlbtn{background:none;border:0;padding:0;color:var(--accent,#1d4ed8);text-decoration:underline;cursor:pointer;font:inherit}
 .nextrows{display:flex;flex-direction:column;gap:6px;grid-column:1/-1}
 .nextrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.9fr) auto;gap:6px}
 .nextrow input{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);width:100%;min-height:36px}
@@ -634,6 +635,75 @@ function aiBox(ctx){
       <small class="note">Wird nur in diesem Browser gespeichert. Schlüssel anlegen: platform.openai.com/api-keys</small>
       <div class="row-actions"><button class="btn sm" type="button" data-act="aikeysave">Speichern</button>${aiKey()?`<button class="btn ghost sm" type="button" data-act="aikeydel">Schlüssel entfernen</button>`:""}</div></div></details></div>`;
 }
+
+/* ===================== Fahrzeug-Steckbrief ===================== */
+const SPEC_GROUPS=[
+  ["Fahrzeug",[["make","Hersteller","D.1"],["model","Modell / Handelsname","D.3"],["variant","Typ / Variante / Version","D.2"],["hsn","Schlüssel-Nr. HSN","2.1"],["tsn","Schlüssel-Nr. TSN","2.2"],["cls","Fahrzeugklasse / Aufbau","J / 5"],["color","Farbe","R"]]],
+  ["Technik",[["engine","Motor (Code)",""],["kw","Leistung (kW)","P.2"],["ccm","Hubraum (cm³)","P.1"],["fuel","Kraftstoff","P.3"],["gearbox","Getriebe",""],["gvw","Zul. Gesamtgewicht (kg)","F.2"],["seats","Sitzplätze","S.1"]]],
+  ["Reifen und Betriebsstoffe",[["tyresF","Reifen vorne","15.1"],["tyresR","Reifen hinten","15.2"],["rims","Felgen / Anzugsmoment",""],["tyresW","Winterreifen / Lagerort",""],["oilSpec","Motoröl-Spezifikation",""],["oilQty","Ölmenge mit Filter (l)",""],["coolant","Kühlmittel",""],["battery","Batterie",""]]],
+  ["Versicherung und Steuer",[["insurer","Versicherung",""],["policy","Vertrags-Nr.",""],["sfr","SF-Klasse",""],["tax","Kfz-Steuer pro Jahr (€)",""]]]];
+const SALE_SPEC_KEYS=["make","model","variant","hsn","tsn","cls","color","engine","kw","ccm","fuel","gearbox","gvw","seats","tyresF","tyresR"];
+function specVal(v,k){const s=v.specs||{};if(s[k]) return s[k];
+  if(k==="insurer"){const d=[...v.docs].filter(d=>d.cat==="Versicherung"&&d.workshop).sort((a,b)=>b.date.localeCompare(a.date))[0];return d?{v:d.workshop,auto:"aus Beleg vom "+dfmt(d.date)}:""}
+  return ""}
+const psOf=kw=>kw&&+kw?Math.round(+kw*1.35962):"";
+function steckbrief(v){
+  const ds=dues(v),hu=ds.find(d=>d.label==="HU / AU"),insp=[...v.docs].filter(d=>d.cat==="Inspektion").sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const tyre=[...v.docs].filter(d=>d.cat==="Reifen").sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const cost=v.docs.reduce((t,d)=>t+(+d.cost||0),0);
+  const cell=(l,val,sub)=>`<div class="sb-c"><span class="label">${esc(l)}</span><span class="sb-v">${val===""||val==null?`<span class="note">–</span>`:val}</span>${sub?`<span class="due-d">${esc(sub)}</span>`:""}</div>`;
+  const top=`<div class="panel"><h2>${esc(v.name)}${v.plate?` <span>${esc(v.plate)}</span>`:""}</h2><div class="sb-grid">
+    ${cell("Kennzeichen",esc(v.plate||""))}${cell("FIN",v.fin?`<span style="font-family:var(--f-mono)">${esc(v.fin)}</span>`:"")}${cell("Erstzulassung",v.ez?dfmt(v.ez):"")}${cell("Im Besitz seit",v.since?dfmt(v.since):"")}
+    ${cell("Kilometerstand",v.km?kmf(v.km):"")}${cell("Nächste HU",hu?mfmt(hu.date):"",hu?status(hu.date).txt:"")}${cell("Letzte Inspektion",insp?dfmt(insp.date):"",insp&&insp.km?kmf(insp.km):"")}${cell("Letzter Reifen-Eintrag",tyre?dfmt(tyre.date):"",tyre?tyre.title:"")}
+    ${cell("Belege",String(v.docs.length))}${cell("Kosten gesamt",cost?eur(cost):"")}</div></div>`;
+  const groups=SPEC_GROUPS.map(([g,fs])=>`<div class="panel"><h2>${esc(g)}</h2><div class="sb-grid">${fs.map(([k,l,code])=>{const x=specVal(v,k);const val=typeof x==="object"?x.v:x;
+    return cell(l,val===""?"":esc(val)+(k==="kw"&&psOf(val)?` <span class="due-d">(${psOf(val)} PS)</span>`:""),typeof x==="object"?x.auto:(code&&!val?"Zulassung Feld "+code:""))}).join("")}</div></div>`).join("");
+  const notes=(v.specs&&v.specs.notes)?`<div class="panel"><h2>Notizen</h2><p style="white-space:pre-wrap;margin:0">${esc(v.specs.notes)}</p></div>`:"";
+  return `<div class="row-actions" style="margin-bottom:12px"><button class="btn" type="button" data-act="specedit">Steckbrief bearbeiten</button><button class="btn ghost" type="button" data-act="vedit">Stammdaten (Kennzeichen, FIN …)</button></div>${top}${groups}${notes}`;
+}
+let specFile=null,specFill=null,specAiExtra=null;
+function specForm(v){
+  const s=v.specs||{};specFile=null;specAiExtra=null;
+  openDrawer(`${dhead("Steckbrief bearbeiten",v.name)}
+    <div class="row-actions"><label class="btn ghost" for="sbfile" tabindex="0">${ICON.cam}Aus Zulassung auslesen</label><input id="sbfile" type="file" accept=".pdf,image/*" hidden>${aiKey()?`<button class="btn ghost" type="button" data-act="specai">Mit KI auslesen</button>`:""}<span id="sbst" class="note"></span></div>
+    <p class="note">Foto der Zulassungsbescheinigung Teil I. Es wird auf dem Gerät ausgelesen und nicht gespeichert.${aiKey()?" „Mit KI auslesen“ sendet das gewählte Foto an OpenAI (ca. 0,6 US-Cent).":""} Leere Felder werden ergänzt, vorhandene nicht überschrieben.</p>
+    <form class="form" id="sbform">${SPEC_GROUPS.map(([g,fs])=>`<span class="label" style="grid-column:1/-1;margin-top:8px">${esc(g)}</span>${fs.map(([k,l,code])=>`<label for="sp_${k}">${esc(l)}${code?` <span class="due-d">${esc(code)}</span>`:""}</label><input id="sp_${k}" value="${esc(s[k]||"")}">`).join("")}`).join("")}
+      <label for="sp_notes">Notizen</label><textarea id="sp_notes" rows="3">${esc(s.notes||"")}</textarea></form>
+    <div class="row-actions"><button class="btn" type="button" data-act="specsave">Speichern</button><button class="btn ghost" type="button" data-act="close">Abbrechen</button></div>`,true);
+  const fill=(o)=>{let n=0;for(const [k,val] of Object.entries(o||{})){const el=$("#sp_"+k);if(el&&val&&!el.value.trim()){el.value=val;n++}}return n};
+  specFill=fill;
+  $("#sbfile").onchange=async e=>{let f=e.target.files[0];if(!f)return;specFile=f;$("#sbst").textContent="Wird auf dem Gerät ausgelesen …";
+    try{f=await prepImage(f);const {text}=await extract(f);const z=parseZB(text);const p=parseDoc(text);specAiExtra={fin:p.fin,plate:p.plate,ez:p.ez||z._ez};const n=fill(z);
+      $("#sbst").textContent=n?`${n} Felder ergänzt. Bitte prüfen.`:`Nichts Eindeutiges erkannt.${aiKey()?" Versuch „Mit KI auslesen“.":" Foto gerade und scharf aufnehmen."}`;}catch(err){$("#sbst").textContent=err.message}};
+}
+function parseZB(T){
+  T=String(T).replace(/\r/g,"");const o={};
+  const f=(code,re)=>{const m=T.match(new RegExp("(?:^|\\s)"+code.replace(/\./g,"\\.")+"\\s*[:.]?\\s*"+(re||"([^\\n]{2,40})"),"im"));return m?m[1].trim():""};
+  o.make=f("D.1","([A-ZÄÖÜ][A-ZÄÖÜ\\- ]{1,24})");o.variant=f("D.2","([A-Z0-9][^\\n]{2,40})");o.model=f("D.3","([A-Za-z0-9][^\\n]{1,30})");
+  o.ccm=f("P.1","(\\d{3,4})");const kw=T.match(/P\.2(?:\s*\/\s*P\.4)?\s*[:.]?\s*(\d{2,3})\s*\/\s*\d{3,4}/)||T.match(/(?:^|\s)P\.2\s*[:.]?\s*(\d{2,3})\b/m);if(kw)o.kw=kw[1];
+  const fu=T.match(/\b(DIESEL|BENZIN|SUPER|ELEKTRO|HYBR\w*|AUTOGAS|LPG|CNG)\b/i);if(fu)o.fuel=fu[1][0].toUpperCase()+fu[1].slice(1).toLowerCase();
+  o.hsn=f("2.1","(\\d{4})")||((T.match(/(?:HSN|zu\s*2\.1)\D{0,6}(\d{4})/i)||[])[1]||"");o.tsn=f("2.2","([A-Z0-9]{3})")||((T.match(/(?:TSN|zu\s*2\.2)\W{0,6}([A-Z0-9]{3})/i)||[])[1]||"");
+  o.gvw=f("F.2","(\\d{4})")||f("F.1","(\\d{4})");o.seats=f("S.1","(\\d{1,2})\\b");o.color=f("R","([A-ZÄÖÜ][A-ZÄÖÜa-zäöü]{2,15})");o.cls=f("J","([A-Z]\\d[A-Z0-9]?)");
+  const ty=[...T.matchAll(/\b(\d{3}\/\d{2}\s?Z?R\s?\d{2}(?:[.,]\d)?\s?C?(?:\s+\d{2,3}(?:\/\d{2,3})?\s?[A-Z])?)/g)].map(m=>m[1].replace(/\s+/g," "));if(ty[0])o.tyresF=ty[0];if(ty[1])o.tyresR=ty[1];else if(ty[0])o.tyresR=ty[0];
+  const ez=T.match(/(?:^|\s)B\s*[:.]?\s*(\d{2})\.(\d{2})\.(\d{4})/m);if(ez) o._ez=isoDate(ez[1],ez[2],ez[3]);
+  const cl=T.match(/(?:^|\s)J\s*[:.]?\s*([MNO][1-3G]{1,2})\b/m);if(cl) o.cls=cl[1];
+  for(const k of Object.keys(o)) if(!o[k]) delete o[k];
+  return o;
+}
+async function aiReadSpecs(file){
+  const key=aiKey();if(!key) throw new Error("Bitte zuerst einen OpenAI-Schlüssel hinterlegen (im Datenblatt eines Belegs).");
+  file=await prepImage(file);const url=await blobToDataURL(file);
+  const skip=["insurer","policy","sfr","tax","tyresW","oilSpec","oilQty","coolant","battery","rims","engine","gearbox"];
+  const props={};for(const [,fs] of SPEC_GROUPS) for(const [k,l,c] of fs) if(!skip.includes(k)) props[k]={type:"string",description:l+(c?" (Feld "+c+")":"")};
+  props.fin={type:"string",description:"FIN, Feld E"};props.plate={type:"string",description:"Kennzeichen, Feld A"};props.ez={type:"string",description:"Erstzulassung (Feld B) als YYYY-MM-DD"};
+  const body={model:aiModel(),input:[{role:"user",content:[{type:"input_text",text:"Lies diese deutsche Zulassungsbescheinigung Teil I aus. Unbekanntes leer lassen. Leistung nur kW als Zahl, Hubraum und Gewicht nur als Zahl."},{type:"input_image",image_url:url,detail:"high"}]}],
+    text:{format:{type:"json_schema",name:"zb",strict:true,schema:{type:"object",additionalProperties:false,required:Object.keys(props),properties:props}}}};
+  if(/^gpt-5/.test(aiModel())) body.reasoning={effort:"minimal"};
+  const r=await withTimeout(fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(body)}),120000,"OpenAI hat nicht geantwortet.");
+  const j=await r.json().catch(()=>({}));if(!r.ok) throw new Error(r.status===401?"OpenAI-Schlüssel ungültig.":"OpenAI: "+((j.error&&j.error.message)||r.status));
+  const out=(j.output||[]).flatMap(o=>o.content||[]).find(c=>c.type==="output_text");if(!out) throw new Error("OpenAI hat keine Daten geliefert.");
+  return {d:JSON.parse(out.text),cost:aiCost(j.usage)};
+}
 /* KBA: Digitaler Untersuchungsbericht (DUB) */
 function dubFrom(qr,text){
   for(const t of qr||[]){const m=String(t).match(/kba[-\w.]*\.de\/dub\/.*?zugriffsdaten\/([A-Z0-9]{8,16})/i);if(m) return m[1].toUpperCase()}
@@ -948,7 +1018,7 @@ function allView(){
 
 function vehicleView(v){
   const openD=(v.damages||[]).filter(isOpenDmg).length;
-  const tabs=[["uebersicht","Übersicht"],["termine","Termine"],["belege","Belege"],["schaeden",`Schäden${openD?` (${openD} offen)`:""}`],["verkauf","Verkaufsmappe"]];
+  const tabs=[["uebersicht","Übersicht"],["termine","Termine"],["belege","Belege"],["schaeden",`Schäden${openD?` (${openD} offen)`:""}`],["steckbrief","Steckbrief"],["verkauf","Verkaufsmappe"]];
   let h=`${inboxBanner()}
   <div class="head"><div style="display:flex;flex-direction:column;gap:8px;min-width:0">${plate(v.plate,"lg")}<h1>${esc(v.name)}</h1>${v.archived?`<span class="archtag">archiviert / verkauft</span>`:""}
     <div class="facts"><span>EZ <b>${mfmt(v.ez)}</b></span><span>Im Besitz seit <b>${mfmt(v.since)}</b></span><span>Kilometerstand <b>${kmf(v.km)}</b></span>${v.fin?`<span>FIN <b style="font-family:var(--f-mono);font-size:12px">${esc(v.fin)}</b></span>`:""}</div>
@@ -959,6 +1029,7 @@ function vehicleView(v){
   if(ui.tab==="termine") h+=termine(v);
   if(ui.tab==="belege") h+=belege(v);
   if(ui.tab==="schaeden") h+=schaeden(v);
+  if(ui.tab==="steckbrief") h+=steckbrief(v);
   if(ui.tab==="verkauf") h+=verkauf(v);
   return h;
 }
@@ -1006,7 +1077,7 @@ function dashTimeline(v,ds){
   const pastH=past.map(d=>`<button class="tl-item ${d.cat==="HU/AU"?"hu":""}" type="button" data-act="open" data-id="${d.id}"><span class="tl-date">${dfmt(d.date)}${d.km?` · ${kmf(d.km)}`:""}</span>
     <div><div><span class="cat">${esc(d.cat)}</span>${esc(d.title||"–")}</div><div class="tl-meta">${esc(d.workshop)}</div></div><span class="amt">${eur(d.cost)}</span></button>`).join("");
   const nextH0=list=>list.map(d=>{const st=status(d.date);return `<div class="tl-item fut ${st.cls}"><span class="tl-date">${dfmt(d.date)}${d.km?` oder bei ${kmf(d.km)}`:""}</span>
-    <div><div><span class="cat">fällig</span>${esc(d.label)}</div><div class="tl-meta">${esc(d.src)} · <button class="linkbtn" type="button" data-act="duedone" data-key="${esc(calKey(d))}">als erledigt markieren</button></div></div><span class="pill ${st.cls}">${st.txt}</span></div>`}).join("");
+    <div><div><span class="cat">fällig</span>${esc(d.label)}</div><div class="tl-meta">${esc(d.src)} · <button class="tlbtn" type="button" data-act="duedone" data-key="${esc(calKey(d))}">als erledigt markieren</button></div></div><span class="pill ${st.cls}">${st.txt}</span></div>`}).join("");
   const dmgOpen=(v.damages||[]).filter(isOpenDmg).map(x=>`<button class="tl-item fut crit" type="button" data-act="dmopen" data-id="${x.id}"><span class="tl-date">Schaden seit ${dfmt(x.date)}${x.where?` · ${esc(x.where)}`:""}</span><div><div><span class="cat">Schaden</span>${esc(x.title)}</div><div class="tl-meta">${x.photos&&x.photos.length?x.photos.length+" Foto(s)":"ohne Foto"}</div></div><span class="pill crit">offen</span></button>`).join("");
   const t=todayISO();const over=nextH0(next.filter(d=>d.date<t)),fut=nextH0(next.filter(d=>d.date>=t));
   return `<div class="tl dash">${pastH||`<p class="note">Noch nichts erfasst.</p>`}${over}<div class="tl-now"><span>Heute · ${dfmt(todayISO())}${v.km?` · ${kmf(v.km)}`:""}</span></div>${dmgOpen}${fut||`<p class="note">Keine anstehenden Fristen erkannt.</p>`}</div>`;
@@ -1334,6 +1405,7 @@ function summaryHTML(v,sel){
 <style>body{font-family:system-ui,Segoe UI,sans-serif;color:#111;background:#fff;margin:32px;font-size:13px}h1{font-size:24px;margin:0 0 4px}.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;margin-top:16px}th,td{border-bottom:1px solid #ccc;padding:6px 8px;text-align:left;vertical-align:top}th{font-size:11px;text-transform:uppercase;color:#555}.facts{color:#444;display:flex;gap:6px 18px;flex-wrap:wrap}@media (max-width:600px){body{margin:16px}}@media print{body{margin:12mm}}</style></head><body>
 <h1>Fahrzeug-Historie: ${esc(v.name)}</h1>
 <div class="facts">${v.plate?`<span>Kennzeichen ${esc(v.plate)}</span>`:""}${v.fin?`<span>FIN ${esc(v.fin)}</span>`:""}<span>Erstzulassung ${mfmt(v.ez)}</span><span>Kilometerstand ${kmf(v.km)}</span>${lastHU?`<span>Nächste HU ${mfmt(lastHU.date)}</span>`:""}<span>Stand ${dfmt(todayISO())}</span></div>
+${(()=>{const s=v.specs||{};const rows=SALE_SPEC_KEYS.filter(k=>s[k]).map(k=>{const l=SPEC_GROUPS.flatMap(g=>g[1]).find(x=>x[0]===k)[1];return `<tr><td style="color:#555;width:40%">${esc(l)}</td><td>${esc(s[k])}${k==="kw"&&psOf(s[k])?` (${psOf(s[k])} PS)`:""}</td></tr>`}).join("");return rows?`<h2 style="font-size:16px;margin:18px 0 6px">Fahrzeug-Steckbrief</h2><div class="tw"><table><tbody>${rows}</tbody></table></div>`:""})()}
 <div class="tw"><table><thead><tr><th>Datum</th><th style="text-align:right">km</th><th>Art</th><th>Leistung</th><th>Werkstatt / Prüfstelle</th>${SALE.prices?`<th style="text-align:right">Betrag</th>`:""}<th>Datei</th></tr></thead><tbody>${rows}</tbody></table></div>
 <p style="color:#666;margin-top:16px">Alle aufgeführten Belege liegen als Datei in diesem Ordner.</p></body></html>`;
 }
@@ -1411,6 +1483,12 @@ document.addEventListener("click",async e=>{
         await store.write(join(dir,name),file);const hash=await fileHash(file);
         await mutate(a=>{const x=a.vehicles.flatMap(z=>z.docs).find(z=>z.id===id);if(x){x.file=join(dir,name);x.original=f0.name;x.hash=hash;x.manual=false;delete x.analyzed}});
         render();viewDoc(findDoc(id));toast("Beleg angehängt.")}catch(e){toast(e.message)}};i.click();return}
+    case "specedit": return specForm(v);
+    case "specai": {if(!specFile){toast("Bitte zuerst über „Aus Zulassung auslesen“ ein Foto wählen.");return}b.disabled=true;b.textContent="KI liest …";
+      try{const {d,cost}=await aiReadSpecs(specFile);const n=specFill(d);$("#sbst").textContent=`${n} Felder ergänzt (KI, ${cost}). Bitte prüfen.`;specAiExtra={fin:d.fin,plate:d.plate,ez:d.ez}}catch(e){toast(e.message)}b.disabled=false;b.textContent="Mit KI auslesen";return}
+    case "specsave": {const vid=v.id;const s={};for(const [,fs] of SPEC_GROUPS) for(const [k] of fs){const x=$("#sp_"+k).value.trim();if(x) s[k]=x}const nt=$("#sp_notes").value.trim();if(nt) s.notes=nt;
+      const ex=specAiExtra;specAiExtra=null;
+      await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.specs=s;if(ex){if(ex.fin&&!x.fin)x.fin=ex.fin.toUpperCase();if(ex.plate&&!x.plate)x.plate=ex.plate.toUpperCase();if(/^\d{4}-\d{2}-\d{2}$/.test(ex.ez||"")&&!x.ez)x.ez=ex.ez}});closeDrawer();render();toast("Steckbrief gespeichert.");return}
     case "duedone": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.doneDues=x.doneDues||{};x.doneDues[k]={date:todayISO()}});render();toast("Als erledigt markiert.");return}
     case "dueundo": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);if(x.doneDues) delete x.doneDues[k]});render();toast("Wieder offen.");return}
     case "aikeysave": LS.set("fa.oaKey",$("#ai_key").value.trim()||null);LS.set("fa.oaModel",$("#ai_model").value.trim()||null);toast("Gespeichert.");b.closest("details").open=false;b.closest(".aibox").outerHTML=aiBox(reviewCtx);return;
