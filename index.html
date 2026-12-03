@@ -935,7 +935,7 @@ function vehicleView(v){
   <div class="head"><div style="display:flex;flex-direction:column;gap:8px;min-width:0">${plate(v.plate,"lg")}<h1>${esc(v.name)}</h1>${v.archived?`<span class="archtag">archiviert / verkauft</span>`:""}
     <div class="facts"><span>EZ <b>${mfmt(v.ez)}</b></span><span>Im Besitz seit <b>${mfmt(v.since)}</b></span><span>Kilometerstand <b>${kmf(v.km)}</b></span>${v.fin?`<span>FIN <b style="font-family:var(--f-mono);font-size:12px">${esc(v.fin)}</b></span>`:""}</div>
     <div class="row-actions" style="display:flex"><button class="btn ghost sm" type="button" data-act="vedit">Fahrzeug bearbeiten</button></div></div>
-    <div class="row-actions"><button class="btn ghost" type="button" data-act="upload">${ICON.file}Datei hinzufügen</button><button class="btn" type="button" data-act="camera">${ICON.cam}Beleg fotografieren</button></div></div>
+    <div class="row-actions"><button class="btn ghost" type="button" data-act="upload">${ICON.file}Datei hinzufügen</button><button class="btn" type="button" data-act="camera">${ICON.cam}Beleg fotografieren</button><button class="btn ghost" type="button" data-act="entry">+ Eintrag ohne Beleg</button></div></div>
   <div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button class="tab" role="tab" type="button" data-tab="${k}" aria-selected="${ui.tab===k}">${l}</button>`).join("")}</div>`;
   if(ui.tab==="uebersicht") h+=overview(v);
   if(ui.tab==="termine") h+=termine(v);
@@ -968,7 +968,7 @@ function kmChart(v){
   </svg><p class="note">Ø ${Math.round(perYear).toLocaleString("de-DE")} km pro Jahr</p>`;
 }
 function overview(v){
-  if(!v.docs.length) return `<div class="empty"><h2>Noch keine Belege</h2><p>Fotografiere einen Beleg oder leg Dateien in den Drive-Ordner <b>Eingang</b>. Danach erscheinen Historie, Kosten und Fristen.</p><div class="row-actions" style="justify-content:center"><button class="btn" type="button" data-act="camera">${ICON.cam}Beleg fotografieren</button><button class="btn ghost" type="button" data-act="upload">Datei wählen</button></div></div>`;
+  if(!v.docs.length) return `<div class="empty"><h2>Noch keine Belege</h2><p>Fotografiere einen Beleg oder leg Dateien in den Drive-Ordner <b>Eingang</b>. Danach erscheinen Historie, Kosten und Fristen.</p><div class="row-actions" style="justify-content:center"><button class="btn" type="button" data-act="camera">${ICON.cam}Beleg fotografieren</button><button class="btn ghost" type="button" data-act="upload">Datei wählen</button><button class="btn ghost" type="button" data-act="entry">+ Eintrag ohne Beleg</button></div></div>`;
   const s=stats(v), ds=dues(v), cats=CATS.filter(c=>s.byCat[c]), maxC=Math.max(1,...Object.values(s.byCat)), yrs=Object.keys(s.byYear).sort(), maxY=Math.max(1,...Object.values(s.byYear));
   const lastSvc=[...v.docs].filter(d=>d.cat==="Inspektion"||d.cat==="Wartung").sort((a,b)=>b.date.localeCompare(a.date))[0];
   return `<div class="kpis">
@@ -1011,11 +1011,11 @@ function belege(v){
   const list=[...v.docs].filter(d=>ui.filter==="Alle"||d.cat===ui.filter).sort((a,b)=>b.date.localeCompare(a.date));
   const used=CATS.filter(c=>v.docs.some(d=>d.cat===c));
   return `<div class="drop" id="drop"><div><strong>Beleg fotografieren oder PDF wählen</strong><p>Mehrere Dateien gleichzeitig möglich. Die Texterkennung läuft auf diesem Gerät, du prüfst danach die Felder.</p></div>
-    <div class="row-actions"><button class="btn" type="button" data-act="camera">${ICON.cam}Foto</button><button class="btn ghost" type="button" data-act="upload">Dateien wählen</button><button class="btn ghost" type="button" data-act="rescan">Eingang prüfen</button><button class="btn ghost" type="button" data-act="analyze">Bestehende Belege analysieren</button></div></div>
+    <div class="row-actions"><button class="btn" type="button" data-act="camera">${ICON.cam}Foto</button><button class="btn ghost" type="button" data-act="upload">Dateien wählen</button><button class="btn ghost" type="button" data-act="rescan">Eingang prüfen</button><button class="btn ghost" type="button" data-act="analyze">Bestehende Belege analysieren</button><button class="btn ghost" type="button" data-act="entry">+ Eintrag ohne Beleg</button></div></div>
   <div class="filters">${["Alle",...used].map(c=>`<button class="chip" type="button" data-filter="${c}" aria-pressed="${ui.filter===c}">${c}</button>`).join("")}</div>
   ${list.length?`<div class="tablewrap"><table><thead><tr><th>Datum</th><th>Art</th><th>Leistung</th><th>Aussteller</th><th class="num">km</th><th class="num">Betrag</th><th>Datei</th><th></th></tr></thead><tbody>
   ${list.map(d=>`<tr><td>${dfmt(d.date)}</td><td><span class="cat">${esc(d.cat)}</span></td><td>${esc(d.title)}</td><td>${esc(d.workshop)}</td><td class="num">${d.km?Number(d.km).toLocaleString("de-DE"):"–"}</td><td class="num">${eur(d.cost)}</td>
-    <td class="file">${esc(d.file.split("/").pop())}</td><td><span class="acts"><button class="btn ghost sm" type="button" data-act="open" data-id="${d.id}">Öffnen</button><button class="btn ghost sm" type="button" data-act="dedit" data-id="${d.id}">Bearbeiten</button></span></td></tr>`).join("")}
+    <td class="file">${d.file?esc(d.file.split("/").pop()):"ohne Beleg"}</td><td><span class="acts"><button class="btn ghost sm" type="button" data-act="open" data-id="${d.id}">Öffnen</button><button class="btn ghost sm" type="button" data-act="dedit" data-id="${d.id}">Bearbeiten</button></span></td></tr>`).join("")}
   </tbody></table></div>
   <div class="cards">${list.map(d=>`<button class="dcard" type="button" data-act="open" data-id="${d.id}"><span class="top"><span><span class="cat">${esc(d.cat)}</span><span class="due-d">${dfmt(d.date)}</span></span><span class="amt">${eur(d.cost)}</span></span><span class="due-t">${esc(d.title||"–")}</span><span class="due-d">${esc(d.workshop)}${d.km?" · "+kmf(d.km):""}</span></button>`).join("")}</div>`
   :`<p class="note">Noch keine Belege${ui.filter!=="Alle"?" in dieser Kategorie":""}.</p>`}`;
@@ -1122,22 +1122,28 @@ function showDup(item,{v,d}){
     <div class="inbox"><span><b>Diese Datei ist schon in der Akte.</b><br>${esc(v.plate||v.name)} · ${esc(d.cat)} vom ${dfmt(d.date)} · ${esc(d.title||"")} ${d.cost!==""&&d.cost!=null?"· "+eur(d.cost):""}<br><span class="file">${esc(d.file)}</span></span></div>
     <div class="row-actions"><button class="btn" type="button" data-act="qskip">Überspringen</button>${item.fromInbox?`<button class="btn ghost" type="button" data-act="dupdel">Aus Eingang löschen</button>`:""}<button class="btn ghost" type="button" data-act="dupforce">Trotzdem einlesen</button></div>`,true);
 }
+const noFile=ctx=>ctx.doc?!ctx.doc.file:!ctx.file;
+function entryForm(){
+  const v=cur();if(!v){toast("Bitte zuerst ein Fahrzeug anlegen.");return}
+  reviewForm({item:{name:"Eintrag ohne Beleg",manual:true},file:null,vid:v.id,res:{preview:null,text:"",qr:[]},p:{cat:"Reifen",date:todayISO(),km:v.km||"",cost:"",workshop:"",title:"",note:"",next:[],unsure:{}}});
+}
 function reviewForm(ctx){
   reviewCtx=ctx;const {item,res,p}=ctx;const edit=!!ctx.doc;
   const vid=edit||ctx.vid?ctx.vid:(cur()&&!cur().archived?cur().id:(activeVehicles()[0]||akte.vehicles[0]).id);
   const hint=k=>p.unsure&&p.unsure[k]?`<span class="hint">unsicher, bitte prüfen</span>`:"";
-  openDrawer(`${dhead(`${edit?"Beleg bearbeiten":"Datenblatt · bitte prüfen und korrigieren"}${!edit&&queue.length?` · noch ${queue.length} weitere`:""}`,item.name)}
-  <div class="review"><div class="pv" id="pv">${res&&res.preview?"":`<p class="note">Keine Vorschau</p>`}</div>
+  openDrawer(`${dhead(`${edit?(noFile(ctx)?"Eintrag bearbeiten":"Beleg bearbeiten"):noFile(ctx)?"Neuer Eintrag ohne Beleg":"Datenblatt · bitte prüfen und korrigieren"}${!edit&&queue.length?` · noch ${queue.length} weitere`:""}`,item.name)}
+  <div class="review"><div class="pv" id="pv">${res&&res.preview?"":noFile(ctx)?`<p class="note">Eintrag ohne Beleg.<br>Einen Beleg kannst du später in der Ansicht über „Beleg anhängen“ ergänzen.</p>`:`<p class="note">Keine Vorschau</p>`}</div>
   <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
     ${(()=>{if(edit||!p.date) return "";const m=findDup(d=>d.date===p.date&&((p.cost!==""&&d.cost!==""&&d.cost!=null&&+d.cost===+p.cost)||(p.km&&+d.km===+p.km&&d.cat===p.cat)));
       return m?`<div class="inbox"><span><b>Möglicherweise doppelt:</b> ${esc(m.v.plate||m.v.name)} · ${esc(m.d.cat)} vom ${dfmt(m.d.date)} · ${esc(m.d.title||"")}${m.d.cost!==""&&m.d.cost!=null?" · "+eur(m.d.cost):""}. Gleiches Datum und gleicher Betrag oder km-Stand. Wenn es derselbe Beleg ist: „Überspringen“.</span></div>`:""})()}
     ${qrBlock(res&&res.qr||(ctx.doc&&ctx.doc.qr),true)}
-    ${aiBox(ctx)}
+    ${noFile(ctx)?"":aiBox(ctx)}
     <form class="form" id="dform">
       <label for="d_v">Fahrzeug</label><select id="d_v">${akte.vehicles.filter(x=>!x.archived||x.id===vid).map(x=>`<option value="${x.id}" ${x.id===vid?"selected":""}>${esc(x.name)}${x.plate?" ("+esc(x.plate)+")":""}</option>`).join("")}</select>
       <label for="d_cat">Art</label><select id="d_cat">${CATS.map(c=>`<option ${c===p.cat?"selected":""}>${c}</option>`).join("")}</select>${hint("cat")}
       <label for="d_date">Datum</label><input id="d_date" type="date" value="${esc(p.date)}">${hint("date")}
-      <label for="d_title">Leistung</label><input id="d_title" value="${esc(p.title)}" placeholder="z. B. Inspektion, Ölwechsel">${hint("title")}
+      <label for="d_title">Leistung</label><input id="d_title" value="${esc(p.title)}" placeholder="z. B. Inspektion, Ölwechsel, Reifenwechsel" list="titlelist"><datalist id="titlelist">${["Reifenwechsel auf Winterreifen","Reifenwechsel auf Sommerreifen","Neue Reifen gekauft","Reifen eingelagert","Ölwechsel","Ölstand nachgefüllt","Scheibenwischer erneuert","Batterie erneuert","Glühbirne gewechselt","Wäsche / Aufbereitung"].map(x=>`<option value="${x}">`).join("")}</datalist>${hint("title")}
+      <label for="d_note">Notiz</label><textarea id="d_note" rows="2" placeholder="z. B. Reifenmarke, Größe, DOT, Profiltiefe, Lagerort">${esc(p.note||"")}</textarea>
       <label for="d_ws">Aussteller</label><input id="d_ws" value="${esc(p.workshop)}">${hint("workshop")}
       ${(()=>{const dub=p.dub||dubFrom(res&&res.qr||(ctx.doc&&ctx.doc.qr),res&&res.text);return dub||p.cat==="HU/AU"?`<label for="d_dub">DUB Such-ID (KBA)</label><input id="d_dub" value="${esc(dub)}" style="font-family:var(--f-mono)" autocapitalize="characters" placeholder="z. B. bei HU-Berichten neben dem QR-Code">`:""})()}
       <label for="d_km">km-Stand</label><input id="d_km" type="number" inputmode="numeric" min="0" value="${esc(p.km)}">${hint("km")}
@@ -1150,8 +1156,8 @@ function reviewForm(ctx){
       <p class="note">Bezeichnung · fällig am · oder bei km. Geschätzte Werte (z. B. HU + 24 Monate) bitte mit dem Beleg abgleichen.</p></div>
     </form>
     ${res&&res.text?`<details><summary>Erkannter Text (${esc(res.method||"")})</summary><pre>${esc(res.text.slice(0,6000))}</pre></details>`:""}
-    <div class="row-actions"><button class="btn" type="button" data-act="dsave">${edit?"Speichern":"In Akte übernehmen"}</button>
-      ${edit?`<button class="btn ghost" type="button" data-act="close">Abbrechen</button><button class="btn danger" type="button" data-act="ddel" style="margin-left:auto">Beleg löschen</button>`:`<button class="btn ghost" type="button" data-act="qskip">Überspringen</button>`}</div>
+    <div class="row-actions"><button class="btn" type="button" data-act="dsave">${edit||noFile(ctx)?"Speichern":"In Akte übernehmen"}</button>
+      ${edit?`<button class="btn ghost" type="button" data-act="close">Abbrechen</button><button class="btn danger" type="button" data-act="ddel" style="margin-left:auto">${noFile(ctx)?"Eintrag":"Beleg"} löschen</button>`:noFile(ctx)?`<button class="btn ghost" type="button" data-act="close">Abbrechen</button>`:`<button class="btn ghost" type="button" data-act="qskip">Überspringen</button>`}</div>
   </div></div>`);
   if(res&&res.preview) $("#pv").appendChild(res.preview);
   (p.next||[]).forEach(n=>addNextRow(n));
@@ -1178,12 +1184,12 @@ function readReview(){
   const g=id=>$("#"+id).value.trim();
   const next=[...document.querySelectorAll("#nrows .nextrow")].map(r=>({label:r.querySelector(".n_l").value.trim(),date:r.querySelector(".n_d").value,km:r.querySelector(".n_k").value?+r.querySelector(".n_k").value:""})).filter(n=>n.label&&n.date);
   const defects=[...document.querySelectorAll("#defrows .defrow")].map(r=>({text:r.querySelector(".df_x").value.trim(),sev:r.querySelector(".df_s").value,take:r.querySelector(".df_t").checked})).filter(x=>x.text);
-  return {links:[...document.querySelectorAll("#lnkrows .lk_l:checked")].map(x=>x.value),dub:$("#d_dub")?$("#d_dub").value.trim().toUpperCase():"",defects,dmgs:[...document.querySelectorAll("#dmgrows .dm_l:checked")].map(x=>x.value),vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
+  return {links:[...document.querySelectorAll("#lnkrows .lk_l:checked")].map(x=>x.value),note:$("#d_note")?$("#d_note").value.trim():"",dub:$("#d_dub")?$("#d_dub").value.trim().toUpperCase():"",defects,dmgs:[...document.querySelectorAll("#dmgrows .dm_l:checked")].map(x=>x.value),vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
 }
 async function saveReview(){
   const f=readReview();
   if(!f.date){toast("Bitte ein Datum eintragen.");return}
-  const fields={dub:f.dub,cat:f.cat,date:f.date,title:f.title,workshop:f.workshop,km:f.km,cost:f.cost,next:f.next,defects:f.defects.map(({text,sev})=>({text,sev}))};
+  const fields={note:f.note,dub:f.dub,cat:f.cat,date:f.date,title:f.title,workshop:f.workshop,km:f.km,cost:f.cost,next:f.next,defects:f.defects.map(({text,sev})=>({text,sev}))};
   if(reviewCtx.doc){
     const docId=reviewCtx.doc.id;let moved=false;
     await mutate(a=>{
@@ -1197,14 +1203,16 @@ async function saveReview(){
     if(moved) toast("Hinweis: Die Datei bleibt im Ordner des ursprünglichen Fahrzeugs.");
   }else{
     const {item,file}=reviewCtx;
-    const v=V(f.vid);
-    const ext=(file.name.split(".").pop()||"bin").toLowerCase();
-    const dir=vFolder(v);
-    const name=await uniqueName(dir,`${f.date}_${f.cat.replace("/","-")}_${sanitize(f.workshop||"Beleg").replace(/ /g,"-").slice(0,28)}.${ext}`);
-    await store.write(join(dir,name),file);
+    const v=V(f.vid);let path="";
+    if(file){
+      const ext=(file.name.split(".").pop()||"bin").toLowerCase();
+      const dir=vFolder(v);
+      const name=await uniqueName(dir,`${f.date}_${f.cat.replace("/","-")}_${sanitize(f.workshop||"Beleg").replace(/ /g,"-").slice(0,28)}.${ext}`);
+      await store.write(join(dir,name),file);path=join(dir,name);
+    }
     await mutate(a=>{
       const x=a.vehicles.find(y=>y.id===f.vid);if(!x) throw new Error("Fahrzeug nicht gefunden.");
-      const nid=uid();x.docs.push({id:nid,...fields,qr:(reviewCtx.res&&reviewCtx.res.qr)||[],hash:item.hash||"",text:((reviewCtx.res&&reviewCtx.res.text)||"").slice(0,6000),analyzed:todayISO(),file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);setLinks(x,nid,f.links);linkFollow(x,nid);
+      const nid=uid();x.docs.push({id:nid,...fields,qr:(reviewCtx.res&&reviewCtx.res.qr)||[],hash:item.hash||"",text:((reviewCtx.res&&reviewCtx.res.text)||"").slice(0,6000),analyzed:todayISO(),file:path,original:file?item.name:"",manual:!file,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);setLinks(x,nid,f.links);linkFollow(x,nid);
       if(f.km&&(!x.km||f.km>x.km)) x.km=f.km;
     });
     if(item.fromInbox){try{await store.remove(join("Eingang",item.name))}catch(e){toast("Datei im Eingang konnte nicht entfernt werden. Bitte manuell löschen.")}}
@@ -1212,6 +1220,7 @@ async function saveReview(){
   ui.vid=f.vid;
   await scanInbox();
   if(reviewCtx.doc){closeDrawer();render();toast("Gespeichert.")}
+  else if(!reviewCtx.file){closeDrawer();render();toast("Eintrag gespeichert.")}
   else{toast("In Akte übernommen.");render();nextInQueue()}
 }
 function addDefectDamages(a,f,docId){
@@ -1255,7 +1264,7 @@ function renderDmgRows(ctx,vid){
     :`<p class="note">Keine offenen Schäden bei diesem Fahrzeug. HU-Mängel werden beim Einlesen des Berichts als Schaden angelegt. Für einen älteren Bericht: Bericht öffnen → Bearbeiten → „Mängel neu auslesen“.</p>`;
 }
 async function deleteDoc(d){
-  try{const n=d.file.split("/").pop();await store.ensureDir("_Papierkorb");await store.copy(d.file,join("_Papierkorb",await uniqueName("_Papierkorb",n)));await store.remove(d.file)}catch(e){}
+  if(d.file) try{const n=d.file.split("/").pop();await store.ensureDir("_Papierkorb");await store.copy(d.file,join("_Papierkorb",await uniqueName("_Papierkorb",n)));await store.remove(d.file)}catch(e){}
   await mutate(a=>{for(const x of a.vehicles) x.docs=x.docs.filter(z=>z.id!==d.id)});
   closeDrawer();render();toast("Beleg gelöscht. Die Datei liegt im Ordner _Papierkorb.");
 }
@@ -1273,8 +1282,10 @@ async function viewDoc(d){
       return `<div class="panel"><h2>Verknüpft</h2>${ld.map(o=>`<div class="setrow"><span>${esc(o.title||o.cat)} <span class="due-d">· ${esc(o.cat)} · ${dfmt(o.date)}</span></span><button class="btn ghost sm" type="button" data-act="open" data-id="${o.id}">Öffnen</button></div>`).join("")}
         ${fixes.map(z=>`<div class="setrow"><span>Behebt: ${esc(z.title)}</span>${st(z)}</div>`).join("")}${from.map(z=>`<div class="setrow"><span>Mangel: ${esc(z.title)}${z.repairDocId&&z.repairDocId!==d.id?` <span class="due-d">· repariert mit ${esc((v.docs.find(o=>o.id===z.repairDocId)||{}).title||"Beleg")}</span>`:""}</span>${st(z)}</div>`).join("")}</div>`})()}
     <div class="row-actions" id="vacts"><button class="btn ghost sm" type="button" data-act="dedit" data-id="${d.id}">Bearbeiten</button></div>
-    <div class="viewer" id="vw"><div class="spinner">Beleg wird geladen …</div></div>
-    <p class="file">${esc(d.file)}</p>`);
+    ${d.note?`<div class="infobox" style="white-space:pre-wrap">${esc(d.note)}</div>`:""}
+    ${d.file?`<div class="viewer" id="vw"><div class="spinner">Beleg wird geladen …</div></div>
+    <p class="file">${esc(d.file)}</p>`:`<p class="note">Eintrag ohne Beleg.</p>`}`);
+  if(!d.file){$("#vacts").insertAdjacentHTML("beforeend",`<button class="btn ghost sm" type="button" data-act="attach" data-id="${d.id}">Beleg anhängen</button>`);return}
   try{
     const f=await store.getFile(d.file);if(!$("#vw")) return;
     const url=URL.createObjectURL(f);
@@ -1292,9 +1303,9 @@ async function viewDoc(d){
 }
 async function editDoc(d){
   let preview=null;
-  try{const f=await store.getFile(d.file);if(/\.pdf$/i.test(d.file)){await initPdf();const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;preview=await renderPdfPage(pdf,1,1.4)}else{preview=new Image();preview.src=URL.createObjectURL(f)}}catch(err){}
+  if(d.file) try{const f=await store.getFile(d.file);if(/\.pdf$/i.test(d.file)){await initPdf();const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;preview=await renderPdfPage(pdf,1,1.4)}else{preview=new Image();preview.src=URL.createObjectURL(f)}}catch(err){}
   const owner=akte.vehicles.find(x=>x.docs.includes(d));
-  reviewForm({doc:d,vid:owner?owner.id:ui.vid,item:{name:d.file.split("/").pop()},res:{preview},p:{...d,next:d.next||[],unsure:{}}});
+  reviewForm({doc:d,vid:owner?owner.id:ui.vid,item:{name:d.file?d.file.split("/").pop():(d.title||"Eintrag")},res:{preview},p:{...d,next:d.next||[],unsure:{}}});
 }
 
 /* Verkaufsmappe */
@@ -1317,6 +1328,7 @@ async function makeSale(){
   let ok=0;const miss=[];const outNames={};
   for(const d of sel){
     const st=$("#sst");if(st) st.textContent=`Kopiere Belege … ${ok+miss.length+1} von ${sel.length}`;
+    if(!d.file){ok++;continue}
     try{const n=await uniqueName(dname,d.file.split("/").pop());await store.copy(d.file,join(dname,n));outNames[d.id]=n;ok++}catch(e){miss.push(d.file)}
   }
   const selOut=sel.map(d=>({...d,_out:outNames[d.id]}));
@@ -1374,6 +1386,13 @@ document.addEventListener("click",async e=>{
     case "analyze": if(!v.docs.length){toast("Noch keine Belege.");return} return analyzeVehicle(v,false);
     case "anastop": anaCancel=true;b.textContent="Wird abgebrochen …";return;
     case "anaapply": b.disabled=true;try{await applyAnalysis()}finally{b.disabled=false}return;
+    case "entry": return entryForm();
+    case "attach": {const id=b.dataset.id;const i=document.createElement("input");i.type="file";i.accept="image/*,application/pdf,.heic,.heif";i.hidden=true;document.body.appendChild(i);
+      i.onchange=async()=>{const f0=i.files[0];i.remove();if(!f0) return;try{const d=findDoc(id);const vv=akte.vehicles.find(x=>x.docs.includes(d));const file=await prepImage(f0);
+        const ext=(file.name.split(".").pop()||"bin").toLowerCase();const dir=vFolder(vv);const name=await uniqueName(dir,`${d.date}_${d.cat.replace("/","-")}_${sanitize(d.workshop||d.title||"Beleg").replace(/ /g,"-").slice(0,28)}.${ext}`);
+        await store.write(join(dir,name),file);const hash=await fileHash(file);
+        await mutate(a=>{const x=a.vehicles.flatMap(z=>z.docs).find(z=>z.id===id);if(x){x.file=join(dir,name);x.original=f0.name;x.hash=hash;x.manual=false;delete x.analyzed}});
+        render();viewDoc(findDoc(id));toast("Beleg angehängt.")}catch(e){toast(e.message)}};i.click();return}
     case "duedone": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.doneDues=x.doneDues||{};x.doneDues[k]={date:todayISO()}});render();toast("Als erledigt markiert.");return}
     case "dueundo": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);if(x.doneDues) delete x.doneDues[k]});render();toast("Wieder offen.");return}
     case "aikeysave": LS.set("fa.oaKey",$("#ai_key").value.trim()||null);LS.set("fa.oaModel",$("#ai_model").value.trim()||null);toast("Gespeichert.");b.closest("details").open=false;b.closest(".aibox").outerHTML=aiBox(reviewCtx);return;
@@ -1530,6 +1549,7 @@ async function analyzeVehicle(v,force){
     if(anaCancel) break;const d=docs[i];
     const st=$("#anast");if(st) st.textContent=`${i+1} von ${docs.length}: ${d.cat} vom ${dfmt(d.date)}`;const pg=$("#pg");if(pg) pg.style.width=Math.round(i/docs.length*100)+"%";
     try{
+      if(!d.file) continue;
       if(d.analyzed&&d.hash&&d.text!=null&&!force){res[d.id]={hash:d.hash,text:d.text,qr:d.qr||[]};continue}
       const f=await store.getFile(d.file);const hash=d.hash||await fileHash(f);
       const r=await extract(await prepImage(f));res[d.id]={hash,text:(r.text||"").slice(0,6000),qr:r.qr||[]};
