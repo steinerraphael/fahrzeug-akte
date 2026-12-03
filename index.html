@@ -987,7 +987,12 @@ async function nextInQueue(){
     <p class="note">Beim ersten Mal wird das deutsche Sprachmodell (ca. 15 MB) geladen. Danach geht es schneller und auch offline.</p>`);
   ocrProgress=p=>{const e=$("#pg");if(e)e.style.width=Math.round(p*100)+"%"};
   let file,res;
-  try{file=item.file||await store.getFile(join("Eingang",item.name));file=await prepImage(file);res=await extract(file)}
+  try{
+    file=item.file||await store.getFile(join("Eingang",item.name));
+    item.hash=item.hash||await fileHash(file);
+    const dup=!item.force&&findDup(d=>d.hash&&d.hash===item.hash);
+    if(dup){dupItem=item;showDup(item,dup);return}
+    file=await prepImage(file);res=await extract(file)}
   catch(err){
     openDrawer(`${dhead("Fehler",item.name)}<div class="warnbox">${esc(err.message)}</div><div class="row-actions"><button class="btn" type="button" data-act="qnext">Weiter</button>${file?`<button class="btn ghost" type="button" data-act="qmanual">Ohne Texterkennung erfassen</button>`:""}</div>`);
     reviewCtx={item,file,res:{text:"",preview:null},p:{cat:"Sonstiges",date:todayISO(),next:[],unsure:{}}};return;
@@ -996,7 +1001,14 @@ async function nextInQueue(){
   for(const t of (res.qr||[])){const e=parseEPC(t);if(e){if(e.amount!==""&&(p.cost===""||p.unsure.cost)){p.cost=e.amount;delete p.unsure.cost}if(e.name&&(!p.workshop||p.unsure.workshop)){p.workshop=e.name;delete p.unsure.workshop}}}
   reviewForm({item,file,res,p});
 }
-let reviewCtx=null;
+let reviewCtx=null, dupItem=null;
+async function fileHash(f){try{const b=await crypto.subtle.digest("SHA-256",await f.arrayBuffer());return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}catch(e){return ""}}
+function findDup(test){for(const v of akte.vehicles) for(const d of v.docs) if(test(d)) return {v,d};return null}
+function showDup(item,{v,d}){
+  openDrawer(`${dhead(`Doppelt${queue.length?` · noch ${queue.length} weitere`:""}`,item.name)}
+    <div class="inbox"><span><b>Diese Datei ist schon in der Akte.</b><br>${esc(v.plate||v.name)} · ${esc(d.cat)} vom ${dfmt(d.date)} · ${esc(d.title||"")} ${d.cost!==""&&d.cost!=null?"· "+eur(d.cost):""}<br><span class="file">${esc(d.file)}</span></span></div>
+    <div class="row-actions"><button class="btn" type="button" data-act="qskip">Überspringen</button>${item.fromInbox?`<button class="btn ghost" type="button" data-act="dupdel">Aus Eingang löschen</button>`:""}<button class="btn ghost" type="button" data-act="dupforce">Trotzdem einlesen</button></div>`,true);
+}
 function reviewForm(ctx){
   reviewCtx=ctx;const {item,res,p}=ctx;const edit=!!ctx.doc;
   const vid=edit?ctx.vid:(cur()&&!cur().archived?cur().id:(activeVehicles()[0]||akte.vehicles[0]).id);
@@ -1004,6 +1016,8 @@ function reviewForm(ctx){
   openDrawer(`${dhead(`${edit?"Beleg bearbeiten":"Datenblatt · bitte prüfen und korrigieren"}${!edit&&queue.length?` · noch ${queue.length} weitere`:""}`,item.name)}
   <div class="review"><div class="pv" id="pv">${res&&res.preview?"":`<p class="note">Keine Vorschau</p>`}</div>
   <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+    ${(()=>{if(edit||!p.date) return "";const m=findDup(d=>d.date===p.date&&((p.cost!==""&&d.cost!==""&&d.cost!=null&&+d.cost===+p.cost)||(p.km&&+d.km===+p.km&&d.cat===p.cat)));
+      return m?`<div class="inbox"><span><b>Möglicherweise doppelt:</b> ${esc(m.v.plate||m.v.name)} · ${esc(m.d.cat)} vom ${dfmt(m.d.date)} · ${esc(m.d.title||"")}${m.d.cost!==""&&m.d.cost!=null?" · "+eur(m.d.cost):""}. Gleiches Datum und gleicher Betrag oder km-Stand. Wenn es derselbe Beleg ist: „Überspringen“.</span></div>`:""})()}
     ${qrBlock(res&&res.qr||(ctx.doc&&ctx.doc.qr),true)}
     <form class="form" id="dform">
       <label for="d_v">Fahrzeug</label><select id="d_v">${akte.vehicles.filter(x=>!x.archived||x.id===vid).map(x=>`<option value="${x.id}" ${x.id===vid?"selected":""}>${esc(x.name)}${x.plate?" ("+esc(x.plate)+")":""}</option>`).join("")}</select>
@@ -1072,7 +1086,7 @@ async function saveReview(){
     await store.write(join(dir,name),file);
     await mutate(a=>{
       const x=a.vehicles.find(y=>y.id===f.vid);if(!x) throw new Error("Fahrzeug nicht gefunden.");
-      const nid=uid();x.docs.push({id:nid,...fields,qr:(reviewCtx.res&&reviewCtx.res.qr)||[],file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);
+      const nid=uid();x.docs.push({id:nid,...fields,qr:(reviewCtx.res&&reviewCtx.res.qr)||[],hash:item.hash||"",file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);
       if(f.km&&(!x.km||f.km>x.km)) x.km=f.km;
     });
     if(item.fromInbox){try{await store.remove(join("Eingang",item.name))}catch(e){toast("Datei im Eingang konnte nicht entfernt werden. Bitte manuell löschen.")}}
@@ -1199,6 +1213,8 @@ document.addEventListener("click",async e=>{
     case "rescan": await scanInbox();render();toast(inboxFiles.length?`${inboxFiles.length} Dateien im Eingang.`:"Eingang ist leer.");return;
     case "inboxall": if(!akte.vehicles.length){toast("Bitte zuerst ein Fahrzeug anlegen.");return} enqueue(inboxFiles.map(n=>({name:n,fromInbox:true})));return;
     case "qnext": case "qskip": nextInQueue();return;
+    case "dupdel": try{await store.remove(join("Eingang",dupItem.name));await scanInbox();toast("Aus dem Eingang gelöscht.")}catch(err){toast("Konnte nicht löschen.")}nextInQueue();return;
+    case "dupforce": dupItem.force=true;queue.unshift(dupItem);nextInQueue();return;
     case "qmanual": reviewForm(reviewCtx);return;
     case "dsave": b.disabled=true;try{await saveReview()}finally{b.disabled=false}return;
     case "nadd": addNextRow();return;
