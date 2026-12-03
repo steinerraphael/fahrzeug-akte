@@ -190,6 +190,8 @@ details pre{white-space:pre-wrap;font-family:var(--f-mono);font-size:11.5px;back
 .defrow input.df_x,.defrow select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);min-height:36px;width:100%}
 .defchk{font-size:12px;color:var(--muted);display:flex;gap:4px;align-items:center;white-space:nowrap}
 @media (max-width:600px){.defrow{grid-template-columns:auto 1fr auto}.defrow .df_x{grid-column:1/-1;grid-row:1}}
+.dmgpick{display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:14px}
+.dmgpick input{margin-top:4px}
 .dlist{display:flex;flex-direction:column;gap:8px}
 .thumbs{display:flex;flex-wrap:wrap;gap:8px}
 .thumb{position:relative;width:96px;height:96px;border-radius:6px;overflow:hidden;border:1px solid var(--line);background:var(--surface-2);padding:0;display:block}
@@ -1027,7 +1029,7 @@ function reviewForm(ctx){
       <label for="d_ws">Aussteller</label><input id="d_ws" value="${esc(p.workshop)}">${hint("workshop")}
       <label for="d_km">km-Stand</label><input id="d_km" type="number" inputmode="numeric" min="0" value="${esc(p.km)}">${hint("km")}
       <label for="d_cost">Betrag (€)</label><input id="d_cost" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(p.cost)}">${hint("cost")}
-      ${(()=>{const vv=akte.vehicles.find(x=>x.id===vid);const od=(vv&&vv.damages||[]).filter(x=>isOpenDmg(x)||(ctx.doc&&x.repairDocId===ctx.doc.id));return od.length?`<label for="d_dmg">Repariert Schaden</label><select id="d_dmg"><option value="">– keiner –</option>${od.map(x=>`<option value="${x.id}" ${ctx.doc&&x.repairDocId===ctx.doc.id?"selected":""}>${esc(x.title)} (${dfmt(x.date)})</option>`).join("")}</select>`:""})()}
+      <div class="nextrows" id="dmgbox"><span class="label">Behebt Schäden / HU-Mängel</span><div id="dmgrows"></div></div>
       <div class="nextrows" id="defbox" ${p.cat==="HU/AU"||(p.defects&&p.defects.length)?"":"hidden"}><span class="label">Mängel und Hinweise aus dem Bericht</span><div id="defrows"></div><button class="btn ghost sm" type="button" data-act="defadd" style="align-self:flex-start">+ Mangel</button>
       <p class="note">Angehakte Mängel werden als offener Schaden angelegt, damit du die Reparatur später verknüpfen kannst. Bei erheblichen Mängeln ist eine Nachprüfung innerhalb eines Monats nötig.</p></div>
       <div class="nextrows"><span class="label">Nächste Termine aus diesem Beleg</span><div id="nrows"></div><button class="btn ghost sm" type="button" data-act="nadd" style="align-self:flex-start">+ Termin</button>
@@ -1040,6 +1042,8 @@ function reviewForm(ctx){
   if(res&&res.preview) $("#pv").appendChild(res.preview);
   (p.next||[]).forEach(n=>addNextRow(n));
   (p.defects||[]).forEach(x=>addDefRow(x,!edit&&x.sev!=="Hinweis"));
+  renderDmgRows(ctx,vid);$("#d_v").addEventListener("change",()=>renderDmgRows(ctx,$("#d_v").value));
+  if(edit&&ctx.doc.cat==="HU/AU") $("#defbox .label").insertAdjacentHTML("afterend",`<button class="btn ghost sm" type="button" data-act="defrescan" style="align-self:flex-start">Mängel neu auslesen</button>`);
   if(p.cat==="HU/AU"&&!(p.defects||[]).length&&!edit) $("#defrows").innerHTML=`<p class="note" id="defnone">Keine Mängel erkannt. Falls doch welche im Bericht stehen: „+ Mangel“.</p>`;
   $("#d_cat").addEventListener("change",()=>{if($("#d_cat").value==="HU/AU")$("#defbox").hidden=false});
 }
@@ -1060,7 +1064,7 @@ function readReview(){
   const g=id=>$("#"+id).value.trim();
   const next=[...document.querySelectorAll("#nrows .nextrow")].map(r=>({label:r.querySelector(".n_l").value.trim(),date:r.querySelector(".n_d").value,km:r.querySelector(".n_k").value?+r.querySelector(".n_k").value:""})).filter(n=>n.label&&n.date);
   const defects=[...document.querySelectorAll("#defrows .defrow")].map(r=>({text:r.querySelector(".df_x").value.trim(),sev:r.querySelector(".df_s").value,take:r.querySelector(".df_t").checked})).filter(x=>x.text);
-  return {defects,dmg:$("#d_dmg")?$("#d_dmg").value:"",vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
+  return {defects,dmgs:[...document.querySelectorAll("#dmgrows .dm_l:checked")].map(x=>x.value),vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
 }
 async function saveReview(){
   const f=readReview();
@@ -1104,10 +1108,21 @@ function addDefectDamages(a,f,docId){
   }
 }
 function linkDamage(a,f,docId){
+  const sel=f.dmgs||[];
   for(const x of a.vehicles) for(const dm of (x.damages||[])){
-    if(dm.repairDocId===docId&&dm.id!==f.dmg){dm.repairDocId=""}
-    if(dm.id===f.dmg){dm.status="repariert";dm.repairDocId=docId;dm.fixed=f.date;dm.cost=f.cost;dm.reason=""}
+    if(dm.repairDocId===docId&&!sel.includes(dm.id)){dm.repairDocId="";if(dm.status==="repariert"){dm.status="offen";dm.fixed="";dm.cost=""}}
+    if(sel.includes(dm.id)){dm.status="repariert";dm.repairDocId=docId;dm.fixed=f.date;dm.cost=sel.length===1?f.cost:"";dm.reason=""}
   }
+}
+function renderDmgRows(ctx,vid){
+  const box=$("#dmgrows");if(!box) return;
+  const vv=akte.vehicles.find(x=>x.id===vid);const docId=ctx.doc&&ctx.doc.id;
+  const od=(vv&&vv.damages||[]).filter(x=>isOpenDmg(x)||(docId&&x.repairDocId===docId));
+  const text=((ctx.res&&ctx.res.text)||"").toLowerCase();
+  const words=t=>t.toLowerCase().split(/[^a-zäöüß]+/).filter(w=>w.length>=6);
+  const guess=x=>!docId&&text&&words(x.title).some(w=>text.includes(w.slice(0,Math.max(6,w.length-2))));
+  box.innerHTML=od.length?od.map(x=>`<label class="dmgpick"><input type="checkbox" class="dm_l" value="${x.id}" ${(docId&&x.repairDocId===docId)||guess(x)?"checked":""}><span><b>${esc(x.title)}</b><br><span class="due-d">${x.sev?"HU-Mangel ("+esc(x.sev)+") · ":""}seit ${dfmt(x.date)}${guess(x)?" · im Text gefunden":""}</span></span></label>`).join("")
+    :`<p class="note">Keine offenen Schäden bei diesem Fahrzeug. HU-Mängel werden beim Einlesen des Berichts als Schaden angelegt. Für einen älteren Bericht: Bericht öffnen → Bearbeiten → „Mängel neu auslesen“.</p>`;
 }
 async function deleteDoc(d){
   try{const n=d.file.split("/").pop();await store.ensureDir("_Papierkorb");await store.copy(d.file,join("_Papierkorb",await uniqueName("_Papierkorb",n)));await store.remove(d.file)}catch(e){}
@@ -1219,6 +1234,9 @@ document.addEventListener("click",async e=>{
     case "dsave": b.disabled=true;try{await saveReview()}finally{b.disabled=false}return;
     case "nadd": addNextRow();return;
     case "defadd": addDefRow();return;
+    case "defrescan": {b.disabled=true;b.textContent="Wird ausgelesen …";try{const f=await prepImage(await store.getFile(reviewCtx.doc.file));const r=await extract(f);reviewCtx.res.text=r.text;const ds=parseDefects(r.text);
+      const have=[...document.querySelectorAll("#defrows .df_x")].map(x=>x.value.toLowerCase());ds.filter(x=>!have.includes(x.text.toLowerCase())).forEach(x=>addDefRow(x,x.sev!=="Hinweis"));
+      toast(ds.length?`${ds.length} Einträge gefunden. Angehakte werden beim Speichern als Schaden angelegt.`:"Keine Mängel im Text gefunden.")}catch(err){toast(err.message)}b.remove();return}
     case "nrm": b.closest(".nextrow,.defrow").remove();return;
     case "open": {const d=findDoc(b.dataset.id);if(d) viewDoc(d);return}
     case "dedit": {const d=findDoc(b.dataset.id);if(d) editDoc(d);return}
