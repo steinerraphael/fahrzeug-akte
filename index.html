@@ -156,6 +156,8 @@ td.num,th.num{text-align:right}
 .form input,.form select,.form textarea{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);min-height:36px}
 .form input[type=checkbox]{width:auto;min-height:0}
 .form .hint{grid-column:2;font-size:12px;color:var(--warn);margin-top:-6px}
+.plrow{display:grid;grid-template-columns:auto minmax(0,1.6fr) auto auto minmax(0,1.4fr) auto;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.plrow input{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);min-width:0;width:100%}.plnum{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.plnum input{width:84px}.plnote{grid-column:2/-1}.plon{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.wrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.wrow input,.wrow select{min-width:0}
+@media(max-width:640px){.plrow{grid-template-columns:auto 1fr auto}.plrow .pl_l{grid-column:2/3}.plnum,.plrow .pl_w{grid-column:1/-1}}
 .sb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px 18px}.sb-c{display:flex;flex-direction:column;gap:2px;min-width:0}.sb-v{font-weight:600;overflow-wrap:anywhere}
 .tlbtn{background:none;border:0;padding:0;color:var(--accent,#1d4ed8);text-decoration:underline;cursor:pointer;font:inherit}
 .nextrows{display:flex;flex-direction:column;gap:6px;grid-column:1/-1}
@@ -659,7 +661,7 @@ function steckbrief(v){
   const groups=SPEC_GROUPS.map(([g,fs])=>`<div class="panel"><h2>${esc(g)}</h2><div class="sb-grid">${fs.map(([k,l,code])=>{const x=specVal(v,k);const val=typeof x==="object"?x.v:x;
     return cell(l,val===""?"":esc(val)+(k==="kw"&&psOf(val)?` <span class="due-d">(${psOf(val)} PS)</span>`:""),typeof x==="object"?x.auto:(code&&!val?"Zulassung Feld "+code:""))}).join("")}</div></div>`).join("");
   const notes=(v.specs&&v.specs.notes)?`<div class="panel"><h2>Notizen</h2><p style="white-space:pre-wrap;margin:0">${esc(v.specs.notes)}</p></div>`:"";
-  return `<div class="row-actions" style="margin-bottom:12px"><button class="btn" type="button" data-act="specedit">Steckbrief bearbeiten</button><button class="btn ghost" type="button" data-act="vedit">Stammdaten (Kennzeichen, FIN …)</button></div>${top}${groups}${notes}`;
+  return `<div class="row-actions" style="margin-bottom:12px"><button class="btn" type="button" data-act="specedit">Steckbrief bearbeiten</button><button class="btn ghost" type="button" data-act="vedit">Stammdaten (Kennzeichen, FIN …)</button></div>${top}${warrantyPanel(v)}${groups}${notes}`;
 }
 let specFile=null,specFill=null,specAiExtra=null;
 function specForm(v){
@@ -704,6 +706,156 @@ async function aiReadSpecs(file){
   const out=(j.output||[]).flatMap(o=>o.content||[]).find(c=>c.type==="output_text");if(!out) throw new Error("OpenAI hat keine Daten geliefert.");
   return {d:JSON.parse(out.text),cost:aiCost(j.usage)};
 }
+
+/* ===================== Wartungsplan ===================== */
+/* Vorschläge für den VW T5 (Quelle: repareo.de Inspektions- und Zahnriemen-Übersichten, Stand 12/2026).
+   Immer mit Serviceheft / Werkstatt abgleichen. Feste Intervalle, kein Longlife. */
+const PLAN_ENGINES={
+  "t5-19":"VW T5 1.9 TDI","t5-25":"VW T5 2.5 TDI (Fünfzylinder)","t5-20":"VW T5 2.0 TDI / BiTDI","t5-32":"VW T5 3.2 V6 Benziner","other":"Anderes Fahrzeug"};
+function planPreset(eng){
+  const P=(label,months,km,kw,note,on=true)=>({id:uid(),label,months,km,kw,note:note||"",on});
+  const insp=eng==="t5-20"?P("Inspektion mit Ölwechsel",12,20000,"inspektion,ölwechsel,oelwechsel,motoröl","feste Intervalle 12 Monate / 20.000 km, Longlife 24 Monate / 40.000 km")
+    :P("Inspektion mit Ölwechsel",12,15000,"inspektion,ölwechsel,oelwechsel,motoröl","feste Intervalle 12 Monate / 15.000 km, Longlife 24 Monate / 30.000 km");
+  const out=[insp];
+  if(eng==="t5-19") out.push(P("Zahnriemen + Wasserpumpe",72,90000,"zahnriemen","1.9 TDI: 72 Monate / 90.000 km (Bus teils 120.000 km)"));
+  if(eng==="t5-20") out.push(P("Zahnriemen + Wasserpumpe",120,210000,"zahnriemen","2.0 TDI/BiTDI: 10 Jahre / 210.000 km"));
+  if(eng==="other") out.push(P("Zahnriemen + Wasserpumpe",60,120000,"zahnriemen","Herstellervorgabe prüfen"));
+  if(eng!=="t5-25"&&eng!=="t5-32"&&eng!=="other") {}
+  out.push(P("Bremsflüssigkeit",24,0,"bremsflüssigkeit,bremsfluessigkeit","alle 2 Jahre"));
+  out.push(P("Innenraumfilter",24,eng==="t5-20"?40000:30000,"innenraumfilter,pollenfilter,staubfilter","alle 2 Jahre"));
+  out.push(P("Luftfilter",48,60000,"luftfilter","4 Jahre / 60.000 km"));
+  if(eng!=="t5-32") out.push(P("Kraftstofffilter (Diesel)",48,60000,"kraftstofffilter,dieselfilter","Erfahrungswert, im Serviceheft prüfen"));
+  else out.push(P("Zündkerzen",48,60000,"zündkerze,zuendkerze","Erfahrungswert, im Serviceheft prüfen"));
+  out.push(P("Automatik-/DSG-Getriebeöl",0,60000,"getriebeöl,getriebeoel,atf,dsg","nur bei Automatik oder DSG, Erfahrungswert",false));
+  out.push(P("Kühlmittel prüfen / wechseln",60,0,"kühlmittel,kuehlmittel,frostschutz","Erfahrungswert",false));
+  return out;
+}
+function guessEngine(v){const s=v.specs||{};const c=+String(s.ccm||"").replace(/\D/g,"");const t=(v.name+" "+(s.model||"")+" "+(s.variant||"")+" "+(s.engine||"")).toLowerCase();
+  if(!/t5|transporter|multivan|caravelle|california/.test(t)&&!c) return "other";
+  if(c>=1850&&c<1950) return "t5-19";if(c>=1950&&c<2100) return "t5-20";if(c>=2400&&c<2550) return "t5-25";if(c>=3100) return "t5-32";
+  if(/2[.,]5/.test(t)) return "t5-25";if(/1[.,]9/.test(t)) return "t5-19";if(/2[.,]0|bitdi/.test(t)) return "t5-20";return /t5|transporter|multivan|caravelle|california/.test(t)?"t5-25":"other"}
+function planLast(v,it){
+  const kws=String(it.kw||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);if(!kws.length) return null;
+  const hit=d=>{const h=((d.title||"")+" "+(d.note||"")+" "+(d.text||"")).toLowerCase();return kws.some(k=>h.includes(k))};
+  return [...v.docs].filter(d=>d.date&&hit(d)).sort((a,b)=>b.date.localeCompare(a.date))[0]||null;
+}
+function planDue(v,it){
+  const last=planLast(v,it);if(!last) return null;
+  const date=it.months?addMonths(last.date,+it.months):"";const km=it.km&&last.km?(+last.km)+(+it.km):"";
+  let d=date;
+  if(!d&&km&&v.km){const rate=kmPerDay(v);if(rate>0) d=new Date(Date.now()+Math.max(0,(km-v.km)/rate)*864e5).toISOString().slice(0,10)}
+  if(!d) return null;
+  return {label:it.label,date:d,km,from:last.date,src:`Wartungsplan · zuletzt ${dfmt(last.date)}${last.km?" bei "+kmf(last.km):""}`,plan:true,last};
+}
+function kmPerDay(v){const pts=v.docs.filter(d=>d.km&&d.date).map(d=>[new Date(d.date).getTime(),+d.km]).sort((a,b)=>a[0]-b[0]);if(pts.length<2) return 0;const a=pts[0],b=pts[pts.length-1];const days=(b[0]-a[0])/864e5;return days>60?(b[1]-a[1])/days:0}
+function planView(v){
+  const pl=v.plan;
+  if(!pl) return `<div class="panel"><h2>Wartungsplan</h2><p class="note">Regelmäßige Arbeiten wie Ölwechsel, Zahnriemen oder Bremsflüssigkeit. Die Fälligkeit wird aus dem letzten passenden Beleg oder Eintrag berechnet.</p>
+    <div class="row-actions"><button class="btn" type="button" data-act="planedit">Wartungsplan anlegen</button></div></div>`;
+  const rows=pl.items.filter(i=>i.on).map(it=>{const d=planDue(v,it);const st=d?status(d.date):null;
+    return `<div class="due-row">${d?dueIco(d):`<span class="due-ico">?</span>`}<div style="min-width:0"><div class="due-t">${esc(it.label)} <span class="due-d">· alle ${[it.months?it.months+" Monate":"",it.km?kmf(it.km):""].filter(Boolean).join(" oder ")}</span></div>
+      <div class="due-d">${d?`fällig ${dfmt(d.date)}${d.km?` oder bei ${kmf(d.km)}`:""} · zuletzt ${dfmt(d.last.date)}`:`kein passender Eintrag gefunden`}</div></div>
+      ${st?`<span class="pill ${st.cls}">${st.txt}</span>`:`<span class="pill">unbekannt</span>`}
+      <span class="acts"><button class="btn ghost sm" type="button" data-act="plandone" data-label="${esc(it.label)}">${d?"Erledigt eintragen":"Letzten Wechsel eintragen"}</button></span></div>`}).join("");
+  return `<div class="panel"><h2>Wartungsplan <span>${esc(PLAN_ENGINES[pl.engine]||"")} · Vorschlag, mit Serviceheft abgleichen</span></h2><div>${rows||`<p class="note">Keine aktiven Punkte.</p>`}</div>
+    <div class="row-actions"><button class="btn ghost" type="button" data-act="planedit">Wartungsplan bearbeiten</button></div>
+    <p class="note">Erkannt wird ein Eintrag über die Stichwörter (z. B. „Bremsflüssigkeit“) in Leistung, Notiz oder Belegtext. Fällige Punkte erscheinen auch in Zeitleiste und Terminen.</p></div>`;
+}
+function planForm(v){
+  const pl=v.plan||{engine:guessEngine(v),items:planPreset(guessEngine(v))};
+  openDrawer(`${dhead("Wartungsplan",v.name)}
+    <div class="form"><label for="pl_eng">Motor / Vorlage</label><span style="display:flex;gap:8px;flex-wrap:wrap"><select id="pl_eng">${Object.entries(PLAN_ENGINES).map(([k,l])=>`<option value="${k}" ${k===pl.engine?"selected":""}>${esc(l)}</option>`).join("")}</select><button class="btn ghost sm" type="button" data-act="planpreset">Vorlage laden</button></span></div>
+    <p class="note">Werte sind Vorschläge (feste Intervalle, kein Longlife) aus öffentlichen Übersichten für den VW T5. Bitte mit deinem Serviceheft abgleichen und anpassen. 0 = kein Intervall.</p>
+    <div id="plrows">${pl.items.map(planRow).join("")}</div>
+    <div class="row-actions"><button class="btn ghost sm" type="button" data-act="planadd">+ Punkt</button></div>
+    <div class="row-actions"><button class="btn" type="button" data-act="plansave">Speichern</button><button class="btn ghost" type="button" data-act="close">Abbrechen</button>${v.plan?`<button class="btn danger" type="button" data-act="plandel" style="margin-left:auto">Plan entfernen</button>`:""}</div>`,true);
+}
+function planRow(it){return `<div class="plrow" data-id="${esc(it.id)}"><label class="plon"><input type="checkbox" class="pl_on" ${it.on?"checked":""}> aktiv</label><input class="pl_l" value="${esc(it.label)}" placeholder="Bezeichnung">
+  <span class="plnum"><input class="pl_m" type="number" min="0" value="${esc(it.months||0)}"> Monate</span><span class="plnum"><input class="pl_k" type="number" min="0" step="1000" value="${esc(it.km||0)}"> km</span>
+  <input class="pl_w" value="${esc(it.kw||"")}" placeholder="Stichwörter, mit Komma"><button class="btn danger sm" type="button" data-act="planrm">×</button>${it.note?`<span class="due-d plnote">${esc(it.note)}</span>`:""}</div>`}
+function readPlan(){return {engine:$("#pl_eng").value,items:[...document.querySelectorAll("#plrows .plrow")].map(r=>({id:r.dataset.id,on:r.querySelector(".pl_on").checked,label:r.querySelector(".pl_l").value.trim(),months:+r.querySelector(".pl_m").value||0,km:+r.querySelector(".pl_k").value||0,kw:r.querySelector(".pl_w").value.trim(),note:(r.querySelector(".plnote")||{}).textContent||""})).filter(x=>x.label)}}
+
+/* ===================== Garantie und Gewährleistung ===================== */
+function addMonthsExact(iso,n){const d=new Date(iso+"T00:00:00Z");const t=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+n,d.getUTCDate()));if(t.getUTCDate()!==d.getUTCDate()) t.setUTCDate(0);return t.toISOString().slice(0,10)}
+function warrantyOf(d){return d.warranty&&d.warranty.until?d.warranty:null}
+function warranties(v){return v.docs.filter(warrantyOf).map(d=>({d,w:d.warranty})).sort((a,b)=>a.w.until.localeCompare(b.w.until))}
+function warrantyPanel(v){
+  const ws=warranties(v);if(!ws.length) return "";const t=todayISO();
+  return `<div class="panel"><h2>Garantie und Gewährleistung <span>${ws.filter(x=>x.w.until>=t).length} aktiv</span></h2>${ws.map(({d,w})=>{const act=w.until>=t;const st=status(w.until);
+    return `<div class="setrow"><span style="min-width:0"><b>${esc(w.item||d.title||d.cat)}</b> <span class="due-d">· ${esc(w.kind||"Gewährleistung")} bis ${dfmt(w.until)} · ${esc(d.workshop||d.title||"")} vom ${dfmt(d.date)}</span></span>
+      <span class="acts"><span class="pill ${act?(st.cls==="crit"||st.cls==="warn"?"warn":"ok"):""}">${act?(st.cls==="crit"||st.cls==="warn"?"läuft bald ab":"aktiv"):"abgelaufen"}</span><button class="btn ghost sm" type="button" data-act="open" data-id="${d.id}">Beleg</button></span></div>`}).join("")}</div>`;
+}
+function warrantyDues(v){const t=todayISO();return warranties(v).filter(x=>x.w.until>=t).map(({d,w})=>({label:`${w.kind||"Gewährleistung"} endet: ${w.item||d.title||d.cat}`,date:w.until,km:"",from:d.date,src:`${d.cat} vom ${dfmt(d.date)}${d.workshop?" · "+d.workshop:""}`,warranty:true}))}
+function parseWarranty(T,date){
+  const low=String(T||"").toLowerCase();if(!date) return null;let kind,n,unit;
+  let m=low.match(/(garantie|gewährleistung)[^\n]{0,40}?(\d{1,2})\s*(jahre?|monate?)/);
+  if(m){kind=m[1];n=+m[2];unit=m[3]}else{m=low.match(/(\d{1,2})\s*(jahre?|monate?)[^\n]{0,20}(garantie|gewährleistung)/);if(!m) return null;n=+m[1];unit=m[2];kind=m[3]}
+  const months=/jahr/.test(unit)?n*12:n;if(!months||months>120) return null;
+  return {kind:kind==="garantie"?"Garantie":"Gewährleistung",until:addMonthsExact(date,months)};
+}
+
+/* ===================== Erinnerungen: Google Kalender ===================== */
+const CAL_SCOPE="https://www.googleapis.com/auth/calendar.events";
+let calTok=null,calExp=0;
+function calToken(){if(calTok&&Date.now()<calExp-60000) return calTok;try{const st=JSON.parse(LS.get("fa.caltok")||"null");if(st&&Date.now()<st.exp-60000){calTok=st.t;calExp=st.exp;return calTok}}catch(e){}return null}
+function requestCalToken(){
+  return new Promise((res,rej)=>{const go=()=>{try{
+    if(!clientId()) throw new Error("Für den Kalender wird die Google-Client-ID benötigt (Einstellungen).");
+    const tc=google.accounts.oauth2.initTokenClient({client_id:clientId(),scope:CAL_SCOPE,callback:r=>{if(r.error){rej(new Error("Kalender-Zugriff abgelehnt ("+r.error+")."));return}
+      calTok=r.access_token;calExp=Date.now()+Number(r.expires_in||3600)*1000;LS.set("fa.caltok",JSON.stringify({t:calTok,exp:calExp}));LS.set("fa.calauthed","1");res(calTok)},
+      error_callback:e=>rej(new Error(e&&e.type==="popup_failed_to_open"?"Anmeldefenster wurde blockiert. Bitte Pop-ups erlauben.":"Kalender-Anmeldung abgebrochen."))});
+    tc.requestAccessToken({prompt:LS.get("fa.calauthed")?"":"consent"});}catch(e){rej(e)}};
+    if(window.google&&google.accounts&&google.accounts.oauth2) go(); else preloadGIS().then(go,rej)});
+}
+const calKind=(v,d)=>v.id+"|"+(d.warranty?"w:"+d.label:dueKind(d.label));
+function calEventBody(v,d){
+  const over=d.date<todayISO(),day=over?todayISO():d.date;const nx=new Date(day+"T00:00:00Z");nx.setUTCDate(nx.getUTCDate()+1);
+  const lead=+(LS.get("fa.callead")||14);
+  return {summary:`${over?"Überfällig: ":""}${v.plate?v.plate+" ":""}${d.label}`,description:`${v.name}${d.km?"\nSpätestens bei "+kmf(d.km):""}\nQuelle: ${d.src}\n(aus Fahrzeug-Akte)`,
+    start:{date:day},end:{date:nx.toISOString().slice(0,10)},transparency:"transparent",
+    reminders:{useDefault:false,overrides:[{method:"popup",minutes:Math.min(40320,lead*1440)},{method:"popup",minutes:1440}]},
+    extendedProperties:{private:{fahrzeugAkte:calKind(v,d)}}};
+}
+async function calFetch(url,opt={}){
+  const t=calToken();if(!t) throw new Error("Kalender nicht verbunden.");
+  const r=await fetch(url,{...opt,headers:{...(opt.headers||{}),Authorization:"Bearer "+t,"Content-Type":"application/json"}});
+  if(r.status===401){calTok=null;LS.set("fa.caltok",null);throw new Error("Kalender-Anmeldung abgelaufen.")}
+  if(r.status===404||r.status===410) return null;
+  if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}throw new Error(r.status===403&&/has not been used|disabled/i.test(m)?"Google Calendar API ist im Google-Cloud-Projekt noch nicht aktiviert.":`Google Kalender (${r.status}) ${m}`.trim())}
+  return r.status===204?{}:r.json();
+}
+let calBusy=false;
+async function calSync(quiet){
+  if(calBusy||!calToken()||!akte) return;calBusy=true;
+  try{
+    const API="https://www.googleapis.com/calendar/v3/calendars/primary/events";let n=0,del=0;
+    const plan=[];for(const v of akte.vehicles.filter(x=>!x.archived)) for(const d of dues(v)) plan.push({v,d,k:calKind(v,d)});
+    const known=Object.assign({},akte.calEvents||{});const next={};
+    for(const {v,d,k} of plan){
+      const body=calEventBody(v,d);const ex=known[k];
+      const lead=+(LS.get("fa.callead")||14);if(ex&&ex.date===d.date&&ex.label===d.label&&(ex.lead||14)===lead){next[k]=ex;continue}
+      let r=null;if(ex&&ex.id) r=await calFetch(API+"/"+encodeURIComponent(ex.id),{method:"PATCH",body:JSON.stringify(body)});
+      if(!r) r=await calFetch(API,{method:"POST",body:JSON.stringify(body)});
+      next[k]={id:r.id,date:d.date,label:d.label,lead:+(LS.get("fa.callead")||14)};n++;
+    }
+    for(const [k,ex] of Object.entries(known)) if(!next[k]&&ex&&ex.id){await calFetch(API+"/"+encodeURIComponent(ex.id),{method:"DELETE"});del++}
+    if(n||del||Object.keys(known).length!==Object.keys(next).length) await mutate(a=>{a.calEvents=next});
+    LS.set("fa.calsync",new Date().toISOString());
+    if(!quiet||n||del) toast(n||del?`Google Kalender aktualisiert: ${n} Termin(e) eingetragen/geändert${del?`, ${del} entfernt`:""}.`:"Google Kalender ist aktuell.");
+  }catch(e){if(!quiet) toast(e.message)}finally{calBusy=false;if($("#calbox")) $("#calbox").outerHTML=calBox()}
+}
+function calBox(){
+  const on=LS.get("fa.calon")==="1",ok=!!calToken(),last=LS.get("fa.calsync");const lead=+(LS.get("fa.callead")||14);
+  return `<div class="panel" id="calbox"><h2>Erinnerungen <span>Google Kalender</span></h2>
+    ${on?`<p>Alle Fristen aller Fahrzeuge stehen als ganztägige Termine in deinem Google Kalender, mit Erinnerung <b>${lead} Tage</b> und 1 Tag vorher. Ändert sich eine Frist oder wird sie erledigt, wird der Termin angepasst oder entfernt.</p>
+      <p class="due-d">${ok?"Verbunden, Abgleich läuft automatisch, solange die App offen ist.":"Zum Abgleich einmal tippen (Google fragt kurz nach)."}${last?` Zuletzt abgeglichen ${dfmt(last.slice(0,10))}.`:""}</p>
+      <div class="row-actions"><button class="btn" type="button" data-act="calsync">Jetzt abgleichen</button><label class="note">Erinnerung <select id="callead">${[3,7,14,28].map(x=>`<option ${x===lead?"selected":""}>${x}</option>`).join("")}</select> Tage vorher</label><button class="btn ghost sm" type="button" data-act="caloff">Ausschalten</button></div>`
+    :`<p>Fristen automatisch als Termine in deinen Google Kalender eintragen, mit Erinnerung vorher auf Handy und PC. Es gehen nur Titel, Datum und Quelle an Google Kalender.</p>
+      <div class="row-actions"><button class="btn" type="button" data-act="calon">Mit Google Kalender verbinden</button></div>`}
+    <p class="note">Einmalig nötig: Im Google-Cloud-Projekt der App die „Google Calendar API“ aktivieren. Ohne Google geht es weiterhin über „Alle als Kalenderdatei (.ics)“, auch dort mit Erinnerung 30 und 7 Tage vorher.</p></div>`;
+}
+let calTimer=null;
+function calAuto(){if(LS.get("fa.calon")!=="1"||!calToken()) return;clearTimeout(calTimer);calTimer=setTimeout(()=>calSync(true),2500)}
 /* KBA: Digitaler Untersuchungsbericht (DUB) */
 function dubFrom(qr,text){
   for(const t of qr||[]){const m=String(t).match(/kba[-\w.]*\.de\/dub\/.*?zugriffsdaten\/([A-Z0-9]{8,16})/i);if(m) return m[1].toUpperCase()}
@@ -858,6 +1010,7 @@ function parseDoc(text){
   const fin=T.toUpperCase().match(/\b([A-HJ-NPR-Z0-9]{17})\b/); if(fin&&/\d/.test(fin[1])&&/[A-Z]/.test(fin[1])) r.fin=fin[1];
   const pl=T.match(/\b([A-ZÄÖÜ]{1,3})[-\s]([A-Z]{1,2})[\s-]?(\d{1,4}[EH]?)\b/); if(pl&&r.cat==="Zulassung") r.plate=`${pl[1]}-${pl[2]} ${pl[3]}`;
   const ez=T.match(/(erstzulassung|datum der erstzulassung|\(b\))[^\d\n]{0,30}(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})/i); if(ez) r.ez=isoDate(ez[2],ez[3],ez[4]);
+  r.warranty=parseWarranty(T,r.date);
   return r;
 }
 
@@ -867,6 +1020,8 @@ const activeVehicles = () => akte.vehicles.filter(v=>!v.archived);
 function dues(v){
   const map=dueMap(v);
   for(const k of Object.keys(map)){const n=map[k];const r=dueResolvedBy(v,n);if(r) delete map[k]}
+  if(v.plan) for(const it of v.plan.items.filter(i=>i.on)){const pd=planDue(v,it);if(!pd) continue;const k=dueKind(pd.label);if(!map[k]||map[k].from<pd.from) map[k]=pd}
+  for(const w of warrantyDues(v)) map["w:"+w.label+w.from]=w;
   const list=Object.values(map).concat((v.manual||[]).map(m=>({...m,src:m.note?"geplant · "+m.note:"geplant",manual:true})));
   return list.filter(d=>!(v.doneDues&&v.doneDues[calKey(d)])).sort((a,b)=>a.date.localeCompare(b.date));
 }
@@ -983,6 +1138,7 @@ function renderWelcome(err){
 
 function render(){
   if(!store||!akte) return renderWelcome();
+  calAuto();
   const v=cur();
   const act=activeVehicles(), arch=akte.vehicles.filter(x=>x.archived);
   const list=ui.showArchive?akte.vehicles:act;
@@ -1094,7 +1250,7 @@ function termine(v){
     ${(()=>{const dn=doneDues(v);return dn.length?`<details class="donelist"><summary class="note">Erledigte Fristen (${dn.length})</summary>${dn.map(d=>`<div class="due-row"><span class="due-ico">✓</span><div style="min-width:0"><div class="due-t">${esc(d.label)} <span class="due-d">· ${dfmt(d.date)}</span></div><div class="due-d">${d.by?`erledigt durch ${esc(d.by.title||d.by.cat)} vom ${dfmt(d.by.date)}`:`als erledigt markiert am ${dfmt(d.manualDone.date)}`}</div></div><span class="pill ok">erledigt</span><span class="acts">${d.by?`<button class="btn ghost sm" type="button" data-act="open" data-id="${d.by.id}">Beleg</button>`:`<button class="btn ghost sm" type="button" data-act="dueundo" data-key="${esc(calKey(d))}">Rückgängig</button>`}</span></div>`).join("")}</details>`:""})()}
     <div class="row-actions"><button class="btn ghost" type="button" data-act="mnew">+ Termin planen</button>${ds.length?`<button class="btn ghost" type="button" data-act="ics">Alle als Kalenderdatei (.ics)</button>`:""}</div>
     <p class="note">„In Google Kalender“ öffnet einen fertig ausgefüllten Termin, du speicherst ihn dort. Nur Titel und Datum gehen dabei an Google Kalender. Geschätzte Fristen (z. B. HU + 24 Monate) kannst du im Beleg anpassen.</p></div>
-  <div id="mform"></div>`;
+  <div id="mform"></div>${planView(v)}${calBox()}`;
 }
 function belege(v){
   const list=[...v.docs].filter(d=>ui.filter==="Alle"||d.cat===ui.filter).sort((a,b)=>b.date.localeCompare(a.date));
@@ -1212,9 +1368,9 @@ function showDup(item,{v,d}){
     <div class="row-actions"><button class="btn" type="button" data-act="qskip">Überspringen</button>${item.fromInbox?`<button class="btn ghost" type="button" data-act="dupdel">Aus Eingang löschen</button>`:""}<button class="btn ghost" type="button" data-act="dupforce">Trotzdem einlesen</button></div>`,true);
 }
 const noFile=ctx=>ctx.doc?!ctx.doc.file:!ctx.file;
-function entryForm(){
+function entryForm(pre){
   const v=cur();if(!v){toast("Bitte zuerst ein Fahrzeug anlegen.");return}
-  reviewForm({item:{name:"Eintrag ohne Beleg",manual:true},file:null,vid:v.id,res:{preview:null,text:"",qr:[]},p:{cat:"Reifen",date:todayISO(),km:v.km||"",cost:"",workshop:"",title:"",note:"",next:[],unsure:{}}});
+  reviewForm({item:{name:"Eintrag ohne Beleg",manual:true},file:null,vid:v.id,res:{preview:null,text:"",qr:[]},p:{cat:"Reifen",date:todayISO(),km:v.km||"",cost:"",workshop:"",title:"",note:"",next:[],unsure:{},...(pre||{})}});
 }
 function reviewForm(ctx){
   reviewCtx=ctx;const {item,res,p}=ctx;const edit=!!ctx.doc;
@@ -1233,6 +1389,8 @@ function reviewForm(ctx){
       <label for="d_date">Datum</label><input id="d_date" type="date" value="${esc(p.date)}">${hint("date")}
       <label for="d_title">Leistung</label><input id="d_title" value="${esc(p.title)}" placeholder="z. B. Inspektion, Ölwechsel, Reifenwechsel" list="titlelist"><datalist id="titlelist">${["Reifenwechsel auf Winterreifen","Reifenwechsel auf Sommerreifen","Neue Reifen gekauft","Reifen eingelagert","Ölwechsel","Ölstand nachgefüllt","Scheibenwischer erneuert","Batterie erneuert","Glühbirne gewechselt","Wäsche / Aufbereitung"].map(x=>`<option value="${x}">`).join("")}</datalist>${hint("title")}
       <label for="d_note">Notiz</label><textarea id="d_note" rows="2" placeholder="z. B. Reifenmarke, Größe, DOT, Profiltiefe, Lagerort">${esc(p.note||"")}</textarea>
+      ${(()=>{const w=p.warranty||null;const on=!!(w&&w.until);const def=w||{kind:"Gewährleistung",until:p.date?addMonthsExact(p.date,24):""};
+        return `<label for="d_w_on">Garantie / Gewährleistung</label><span class="wrow"><label class="plon"><input type="checkbox" id="d_w_on" ${on?"checked":""}> erfassen</label><select id="d_w_kind">${["Gewährleistung","Garantie"].map(k=>`<option ${k===def.kind?"selected":""}>${k}</option>`).join("")}</select><input id="d_w_item" placeholder="Teil, z. B. Batterie, Reifen" value="${esc((w&&w.item)||"")}"><span class="plnum">bis <input id="d_w_until" type="date" value="${esc(def.until||"")}"></span></span>`})()}
       <label for="d_ws">Aussteller</label><input id="d_ws" value="${esc(p.workshop)}">${hint("workshop")}
       ${(()=>{const dub=p.dub||dubFrom(res&&res.qr||(ctx.doc&&ctx.doc.qr),res&&res.text);return dub||p.cat==="HU/AU"?`<label for="d_dub">DUB Such-ID (KBA)</label><input id="d_dub" value="${esc(dub)}" style="font-family:var(--f-mono)" autocapitalize="characters" placeholder="z. B. bei HU-Berichten neben dem QR-Code">`:""})()}
       <label for="d_km">km-Stand</label><input id="d_km" type="number" inputmode="numeric" min="0" value="${esc(p.km)}">${hint("km")}
@@ -1252,6 +1410,8 @@ function reviewForm(ctx){
   (p.next||[]).forEach(n=>addNextRow(n));
   (p.defects||[]).forEach(x=>addDefRow(x,!edit&&x.sev!=="Hinweis"));
   renderDmgRows(ctx,vid);renderLinkRows(ctx,vid);$("#d_v").addEventListener("change",()=>{renderDmgRows(ctx,$("#d_v").value);renderLinkRows(ctx,$("#d_v").value)});
+  if($("#d_w_until")){let touched=!!(p.warranty&&p.warranty.until);$("#d_w_until").addEventListener("input",()=>touched=true);$("#d_w_item").addEventListener("input",()=>{if($("#d_w_item").value)$("#d_w_on").checked=true});
+    $("#d_date").addEventListener("change",()=>{if(!touched&&$("#d_date").value) $("#d_w_until").value=addMonthsExact($("#d_date").value,$("#d_w_kind").value==="Garantie"?24:24)})}
   if(edit&&ctx.doc.cat==="HU/AU") $("#defbox .label").insertAdjacentHTML("afterend",`<button class="btn ghost sm" type="button" data-act="defrescan" style="align-self:flex-start">Mängel neu auslesen</button>`);
   if(p.cat==="HU/AU"&&!(p.defects||[]).length&&!edit) $("#defrows").innerHTML=`<p class="note" id="defnone">Keine Mängel erkannt. Falls doch welche im Bericht stehen: „+ Mangel“.</p>`;
   $("#d_cat").addEventListener("change",()=>{if($("#d_cat").value==="HU/AU")$("#defbox").hidden=false});
@@ -1273,12 +1433,12 @@ function readReview(){
   const g=id=>$("#"+id).value.trim();
   const next=[...document.querySelectorAll("#nrows .nextrow")].map(r=>({label:r.querySelector(".n_l").value.trim(),date:r.querySelector(".n_d").value,km:r.querySelector(".n_k").value?+r.querySelector(".n_k").value:""})).filter(n=>n.label&&n.date);
   const defects=[...document.querySelectorAll("#defrows .defrow")].map(r=>({text:r.querySelector(".df_x").value.trim(),sev:r.querySelector(".df_s").value,take:r.querySelector(".df_t").checked})).filter(x=>x.text);
-  return {links:[...document.querySelectorAll("#lnkrows .lk_l:checked")].map(x=>x.value),note:$("#d_note")?$("#d_note").value.trim():"",dub:$("#d_dub")?$("#d_dub").value.trim().toUpperCase():"",defects,dmgs:[...document.querySelectorAll("#dmgrows .dm_l:checked")].map(x=>x.value),vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
+  return {links:[...document.querySelectorAll("#lnkrows .lk_l:checked")].map(x=>x.value),warranty:$("#d_w_on")&&$("#d_w_on").checked&&$("#d_w_until").value?{kind:$("#d_w_kind").value,item:$("#d_w_item").value.trim(),until:$("#d_w_until").value}:null,note:$("#d_note")?$("#d_note").value.trim():"",dub:$("#d_dub")?$("#d_dub").value.trim().toUpperCase():"",defects,dmgs:[...document.querySelectorAll("#dmgrows .dm_l:checked")].map(x=>x.value),vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
 }
 async function saveReview(){
   const f=readReview();
   if(!f.date){toast("Bitte ein Datum eintragen.");return}
-  const fields={note:f.note,dub:f.dub,cat:f.cat,date:f.date,title:f.title,workshop:f.workshop,km:f.km,cost:f.cost,next:f.next,defects:f.defects.map(({text,sev})=>({text,sev}))};
+  const fields={warranty:f.warranty,note:f.note,dub:f.dub,cat:f.cat,date:f.date,title:f.title,workshop:f.workshop,km:f.km,cost:f.cost,next:f.next,defects:f.defects.map(({text,sev})=>({text,sev}))};
   if(reviewCtx.doc){
     const docId=reviewCtx.doc.id;let moved=false;
     await mutate(a=>{
@@ -1489,6 +1649,16 @@ document.addEventListener("click",async e=>{
     case "specsave": {const vid=v.id;const s={};for(const [,fs] of SPEC_GROUPS) for(const [k] of fs){const x=$("#sp_"+k).value.trim();if(x) s[k]=x}const nt=$("#sp_notes").value.trim();if(nt) s.notes=nt;
       const ex=specAiExtra;specAiExtra=null;
       await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.specs=s;if(ex){if(ex.fin&&!x.fin)x.fin=ex.fin.toUpperCase();if(ex.plate&&!x.plate)x.plate=ex.plate.toUpperCase();if(/^\d{4}-\d{2}-\d{2}$/.test(ex.ez||"")&&!x.ez)x.ez=ex.ez}});closeDrawer();render();toast("Steckbrief gespeichert.");return}
+    case "planedit": return planForm(v);
+    case "planpreset": {const e=$("#pl_eng").value;$("#plrows").innerHTML=planPreset(e).map(planRow).join("");return}
+    case "planadd": $("#plrows").insertAdjacentHTML("beforeend",planRow({id:uid(),label:"",months:12,km:0,kw:"",on:true}));return;
+    case "planrm": b.closest(".plrow").remove();return;
+    case "plansave": {const pl=readPlan(),vid=v.id;await mutate(a=>{a.vehicles.find(z=>z.id===vid).plan=pl});closeDrawer();render();toast("Wartungsplan gespeichert.");return}
+    case "plandel": {const vid=v.id;await mutate(a=>{delete a.vehicles.find(z=>z.id===vid).plan});closeDrawer();render();toast("Wartungsplan entfernt.");return}
+    case "plandone": return entryForm({cat:"Wartung",title:b.dataset.label,date:todayISO()});
+    case "calon": {try{await requestCalToken();LS.set("fa.calon","1");await calSync(false)}catch(e){toast(e.message)}if($("#calbox")) $("#calbox").outerHTML=calBox();return}
+    case "caloff": LS.set("fa.calon",null);toast("Kalender-Abgleich aus. Bereits eingetragene Termine bleiben im Kalender.");$("#calbox").outerHTML=calBox();return;
+    case "calsync": {try{if(!calToken()) await requestCalToken();await calSync(false)}catch(e){toast(e.message)}return}
     case "duedone": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.doneDues=x.doneDues||{};x.doneDues[k]={date:todayISO()}});render();toast("Als erledigt markiert.");return}
     case "dueundo": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);if(x.doneDues) delete x.doneDues[k]});render();toast("Wieder offen.");return}
     case "aikeysave": LS.set("fa.oaKey",$("#ai_key").value.trim()||null);LS.set("fa.oaModel",$("#ai_model").value.trim()||null);toast("Gespeichert.");b.closest("details").open=false;b.closest(".aibox").outerHTML=aiBox(reviewCtx);return;
@@ -1702,6 +1872,7 @@ async function applyAnalysis(){
 }
 
 function findDoc(id){for(const x of akte.vehicles){const d=x.docs.find(z=>z.id===id);if(d)return d}return null}
+document.addEventListener("change",e=>{if(e.target&&e.target.id==="callead"){LS.set("fa.callead",e.target.value);if(calToken()) calSync(false);else toast("Gilt beim nächsten Abgleich.")}});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("#ov")){closeDrawer();queue=[];render()}if(e.key==="Enter"&&e.target.matches("label[for=zbfile]"))$("#zbfile").click()});
 document.addEventListener("dragover",e=>{const d=e.target.closest&&e.target.closest("#drop");if(d){e.preventDefault();d.classList.add("over")}});
 document.addEventListener("dragleave",e=>{const d=e.target.closest&&e.target.closest("#drop");if(d)d.classList.remove("over")});
