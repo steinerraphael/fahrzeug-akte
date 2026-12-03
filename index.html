@@ -490,7 +490,7 @@ async function prepImage(file){
   try{
     let src;
     try{src=await createImageBitmap(file)}catch(e){const img=new Image();img.src=URL.createObjectURL(file);await img.decode();src=img}
-    const w=src.width||src.naturalWidth,h=src.height||src.naturalHeight,k=Math.min(1,2400/Math.max(w,h));
+    const w=src.width||src.naturalWidth,h=src.height||src.naturalHeight,k=Math.min(1,3200/Math.max(w,h));
     const c=document.createElement("canvas");c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext("2d").drawImage(src,0,0,c.width,c.height);
     const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",.85));if(!blob) return file;
     const base=file.name.replace(/\.[^.]+$/,"")||"Foto";
@@ -511,8 +511,27 @@ function withTimeout(pr,ms,msg){return Promise.race([pr,new Promise((_,rej)=>set
 async function ocr(img){
   if(!window.Tesseract) throw new Error("Texterkennung nicht geladen (beim ersten Start ist Internet nötig).");
   if(!ocrWorker) ocrWorker=await withTimeout(Tesseract.createWorker("deu",1,{logger:m=>{if(m.status==="recognizing text"&&ocrProgress) ocrProgress(m.progress)}}),90000,"Sprachmodell für die Texterkennung konnte nicht geladen werden. Beim ersten Start ist Internet nötig.");
-  const {data}=await withTimeout(ocrWorker.recognize(img),180000,"Texterkennung hat nicht geantwortet. Bitte erneut versuchen.");
+  let {data}=await withTimeout(ocrWorker.recognize(img),180000,"Texterkennung hat nicht geantwortet. Bitte erneut versuchen.");
+  // schwaches Ergebnis (Foto mit Schatten, grauem Papier …): aufbereitet noch einmal lesen, das bessere nehmen
+  if((data.confidence||0)<75||(data.text||"").replace(/\W/g,"").length<40){
+    try{const src=await ocrPrep(img);const r=await withTimeout(ocrWorker.recognize(src),180000,"Texterkennung hat nicht geantwortet.");
+      const score=d=>(d.confidence||0)+Math.min(30,(d.text||"").replace(/\W/g,"").length/20);if(score(r.data)>score(data)) data=r.data}catch(e){}
+  }
   return data.text||"";
+}
+/* Fotos für die Texterkennung aufbereiten: Graustufen, ungleichmäßige Ausleuchtung ausgleichen, Kontrast strecken */
+async function ocrPrep(img){
+  let src=img;
+  if(img instanceof Blob){try{src=await createImageBitmap(img)}catch(e){const i=new Image();i.src=URL.createObjectURL(img);await i.decode();src=i}}
+  const w=src.naturalWidth||src.width,h=src.naturalHeight||src.height;if(!w||!h) return img;
+  const c=document.createElement("canvas");c.width=w;c.height=h;const g=c.getContext("2d",{willReadFrequently:true});g.drawImage(src,0,0);
+  const bw=Math.max(8,Math.round(w/24)),bh=Math.max(8,Math.round(h/24));const b=document.createElement("canvas");b.width=bw;b.height=bh;
+  const bg=b.getContext("2d",{willReadFrequently:true});bg.filter="blur(2px)";bg.drawImage(src,0,0,bw,bh);
+  const B=document.createElement("canvas");B.width=w;B.height=h;const Bg=B.getContext("2d",{willReadFrequently:true});Bg.imageSmoothingQuality="high";Bg.drawImage(b,0,0,w,h);
+  const d=g.getImageData(0,0,w,h),bd=Bg.getImageData(0,0,w,h).data,p=d.data;
+  for(let i=0;i<p.length;i+=4){const y=.299*p[i]+.587*p[i+1]+.114*p[i+2],by=.299*bd[i]+.587*bd[i+1]+.114*bd[i+2]+1;
+    let v=255*Math.min(1,y/by);v=v<150?Math.max(0,(v-60)*1.8):Math.min(255,150*1.8-108+(v-150)*1.4);p[i]=p[i+1]=p[i+2]=v>255?255:v}
+  g.putImageData(d,0,0);return c;
 }
 async function renderPdfPage(pdf,n,scale){const page=await pdf.getPage(n);const vp=page.getViewport({scale});const c=document.createElement("canvas");c.width=vp.width;c.height=vp.height;await page.render({canvasContext:c.getContext("2d"),viewport:vp}).promise;return c}
 async function extract(file){
@@ -523,43 +542,59 @@ async function extract(file){
     let text="";
     for(let i=1;i<=pdf.numPages;i++){const c=await (await pdf.getPage(i)).getTextContent();for(const it of c.items) text+=it.str+(it.hasEOL?"\n":" ");text+="\n"}
     const preview=await renderPdfPage(pdf,1,1.4);
-    const qr=[];for(let i=1;i<=Math.min(pdf.numPages,3);i++) qr.push(...scanQR(await renderPdfPage(pdf,i,2.5)));
+    const qr=[];for(let i=1;i<=Math.min(pdf.numPages,3);i++) qr.push(...await scanQR(await renderPdfPage(pdf,i,2.5)));
     if(text.replace(/\s/g,"").length>40) return {text,preview,method:"PDF-Text",qr:[...new Set(qr)]};
     let out="";for(let i=1;i<=Math.min(pdf.numPages,4);i++){out+=await ocr(await renderPdfPage(pdf,i,2.2))+"\n"}
     return {text:out,preview,method:"Texterkennung (Scan-PDF)",qr:[...new Set(qr)]};
   }
   if(IMG_EXT.test(ext)||/^image\//.test(file.type)){
     const img=new Image();img.src=URL.createObjectURL(file);await img.decode().catch(()=>{});
-    return {text:await ocr(file),preview:img,method:"Texterkennung (Foto)",qr:scanQR(img)};
+    const qr=await scanQR(img);return {text:await ocr(file),preview:img,method:"Texterkennung (Foto)",qr};
   }
   throw new Error(`Dateityp .${ext} wird nicht unterstützt. Bitte PDF, JPG oder PNG verwenden.`);
 }
 
 /* ===================== QR-Codes (lokal, jsQR) ===================== */
-function scanQR(src){
-  if(!window.jsQR) return [];
-  const out=[];
+async function scanQR(src){
+  const out=[];const add=t=>{t=String(t||"").trim();if(t&&!out.includes(t)) out.push(t)};
+  const w0=src.naturalWidth||src.videoWidth||src.width,h0=src.naturalHeight||src.videoHeight||src.height;if(!w0||!h0) return out;
+  // 1. Eingebauter Scanner des Browsers (Android/Chrome, teils Safari), schnell und robust
+  try{if("BarcodeDetector" in window){const bd=new BarcodeDetector({formats:["qr_code"]});for(const r of await bd.detect(src)) add(r.rawValue)}}catch(e){}
+  if(!window.jsQR) return out;
+  const scan=(sx,sy,sw,sh,k)=>{
+    const c=document.createElement("canvas");c.width=Math.max(1,Math.round(sw*k));c.height=Math.max(1,Math.round(sh*k));
+    const g=c.getContext("2d",{willReadFrequently:true});g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.imageSmoothingQuality="high";g.drawImage(src,sx,sy,sw,sh,0,0,c.width,c.height);
+    for(let n=0;n<4;n++){
+      const id=g.getImageData(0,0,c.width,c.height);const r=jsQR(id.data,c.width,c.height,{inversionAttempts:"attemptBoth"});
+      if(!r||!r.data) break; add(r.data);
+      const xs=[r.location.topLeftCorner,r.location.topRightCorner,r.location.bottomLeftCorner,r.location.bottomRightCorner];
+      const x0=Math.min(...xs.map(p=>p.x))-8,y0=Math.min(...xs.map(p=>p.y))-8,x1=Math.max(...xs.map(p=>p.x))+8,y1=Math.max(...xs.map(p=>p.y))+8;
+      g.fillStyle="#fff";g.fillRect(x0,y0,x1-x0,y1-y0);
+    }
+  };
   try{
-    const w0=src.naturalWidth||src.width,h0=src.naturalHeight||src.height;if(!w0||!h0) return out;
-    for(const target of [1800,1000]){
-      const k=Math.min(1,target/Math.max(w0,h0));const c=document.createElement("canvas");c.width=Math.round(w0*k);c.height=Math.round(h0*k);
-      const g=c.getContext("2d",{willReadFrequently:true});g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
-      for(let n=0;n<4;n++){
-        const id=g.getImageData(0,0,c.width,c.height);const r=jsQR(id.data,c.width,c.height,{inversionAttempts:"attemptBoth"});
-        if(!r||!r.data) break;
-        if(!out.includes(r.data)) out.push(r.data);
-        const xs=[r.location.topLeftCorner,r.location.topRightCorner,r.location.bottomLeftCorner,r.location.bottomRightCorner];
-        const x0=Math.min(...xs.map(p=>p.x))-8,y0=Math.min(...xs.map(p=>p.y))-8,x1=Math.max(...xs.map(p=>p.x))+8,y1=Math.max(...xs.map(p=>p.y))+8;
-        g.fillStyle="#fff";g.fillRect(x0,y0,x1-x0,y1-y0);
+    // 2. ganzes Bild in mehreren Größen
+    for(const target of [1800,1000,2600]){const k=Math.min(1,target/Math.max(w0,h0));scan(0,0,w0,h0,k);if(out.length) return out}
+    // 3. kleine QR-Codes: Bild in überlappende Kacheln teilen und vergrößert prüfen
+    for(const n of [2,3,4]){
+      const tw=w0/n*1.5,th=h0/n*1.5;
+      for(let y=0;y<n;y++) for(let x=0;x<n;x++){
+        const sx=Math.max(0,Math.min(w0-tw,x*w0/n-tw/6)),sy=Math.max(0,Math.min(h0-th,y*h0/n-th/6));
+        scan(sx,sy,Math.min(tw,w0),Math.min(th,h0),Math.max(1,Math.min(2.5,1200/Math.max(tw,th))));
       }
-      if(out.length) break;
+      if(out.length) return out;
     }
   }catch(e){}
   return out;
 }
-// GiroCode / EPC-QR (Überweisung): Empfänger, IBAN, Betrag, Verwendungszweck
 function parseEPC(t){const l=String(t).split(/\r?\n/);if(l[0]!=="BCD"||l.length<7)return null;const amt=(l[7]||"").match(/^EUR(\d+(?:\.\d{1,2})?)/);return {name:l[5]||"",iban:l[6]||"",amount:amt?+amt[1]:"",ref:(l[9]||l[10]||"").trim()}}
+/* KBA: Digitaler Untersuchungsbericht (DUB) */
+function dubFrom(qr,text){
+  for(const t of qr||[]){const m=String(t).match(/kba[-\w.]*\.de\/dub\/.*?zugriffsdaten\/([A-Z0-9]{8,16})/i);if(m) return m[1].toUpperCase()}
+  const m=String(text||"").match(/such\s*[-‐–“"'.]?\s*id\s*[:.]?\s*([A-Z0-9]{10,14})\b/i);return m?m[1].toUpperCase():"";
+}
 function qrInfo(t){
+  if(/kba[-\w.]*\.de\/dub\//i.test(t)) return {kind:"url",url:t,host:"Digitaler Untersuchungsbericht (KBA)",label:"Digitaler Untersuchungsbericht (KBA)",dub:dubFrom([t])};
   const epc=parseEPC(t);if(epc) return {kind:"epc",epc,label:`Überweisungs-QR: ${epc.name}${epc.amount!==""?", "+eur(epc.amount):""}${epc.ref?", "+epc.ref:""}`};
   if(/^https?:\/\//i.test(t)){let host="";try{host=new URL(t).hostname}catch(e){}return {kind:"url",url:t,host,label:host||t}}
   return {kind:"text",label:t};
@@ -567,7 +602,7 @@ function qrInfo(t){
 function qrBlock(list,withNote){
   if(!list||!list.length) return "";
   return `<div class="panel qrbox"><h2>QR-Code${list.length>1?"s":""} auf dem Beleg</h2>${list.map(t=>{const q=qrInfo(t);
-    return q.kind==="url"?`<div class="setrow"><span style="min-width:0;overflow-wrap:anywhere"><b>${esc(q.host)}</b><br><span class="file">${esc(t.length>120?t.slice(0,120)+"…":t)}</span></span><a class="btn ghost sm" href="${esc(t)}" target="_blank" rel="noopener noreferrer">Öffnen</a></div>`
+    return q.kind==="url"?`<div class="setrow"><span style="min-width:0;overflow-wrap:anywhere"><b>${esc(q.host)}</b>${q.dub?` · Such-ID <b style="font-family:var(--f-mono)">${esc(q.dub)}</b>`:""}<br><span class="file">${esc(t.length>120?t.slice(0,120)+"…":t)}</span></span><a class="btn ghost sm" href="${esc(t)}" target="_blank" rel="noopener noreferrer">Öffnen</a></div>`
       :`<div class="setrow"><span style="min-width:0;overflow-wrap:anywhere">${esc(q.kind==="epc"?q.label:t.slice(0,400))}</span></div>`}).join("")}
     ${withNote?`<p class="note">Erkannt auf diesem Gerät. Ein Link wird erst geöffnet, wenn du auf „Öffnen“ tippst. Erst dann erfährt die jeweilige Seite davon.</p>`:""}</div>`;
 }
@@ -579,29 +614,39 @@ function addMonths(iso,n){const d=new Date(iso+"T00:00:00Z");return new Date(Dat
 const num = s => +String(s).replace(/[.\s]/g,"").replace(",",".");
 
 /* Mängel aus HU-/Prüfberichten (TÜV, DEKRA, GTÜ, KÜS …) */
-const SEV_RE=[["verkehrsunsicher",/\bvu\b|verkehrsunsicher/i],["gefährlich",/\bgefm\b|gefährliche?r?\s+m[äa]ngel/i],["erheblich",/\bem\b|erhebliche?r?\s+m[äa]ngel/i],["gering",/\bgm\b|geringe?r?\s+m[äa]ngel/i],["Hinweis",/^\s*(hinweis|hinweise|empfehlung|bemerkung)/i]];
+const SEV_RE=[["verkehrsunsicher",/\bvu\b|verkehrsunsicher/i],["gefährlich",/\bgefm\b|gefährliche?r?\s+m[äa]ngel/i],["erheblich",/\bem\b|erhebliche?r?\s+m[äa]ngel/i],["gering",/\bgm\b|geringe?r?\s+m[äa]ngel/i],["Hinweis",/^\s*(hinweis|hinweise|empfehlung|bemerkung)|^om$/i]];
 function sevOf(l){for(const [s,re] of SEV_RE) if(re.test(l)) return s;return null}
 function parseDefects(T){
   const lines=String(T).split("\n").map(x=>x.trim());
-  const out=[];let inBlock=false,blockSev=null;
+  const out=[];let inBlock=false,blockSev=null,cur=null,coded=false,m0;
+  const after=/zugriff\s+auf|digitalen|kraftfahrt|bundesamt|such\s*-?\s*id|behoben|wiedervorf|nachpr[üu]f|untersuchungsbericht\s+beim/i;
+  const ENTRY=/^[*\-–•·+]?\s*(DF\s*)?(\d{1,2}(?:\s?[.,]\s?\d{1,2}){1,3}\s?[a-z]?)\b\s*(\(\s*(GefM|EM|GM|OM|VU)\b\s*\)?)?/i;
   const start=/(festgestellte\s+m[äa]ngel|m[äa]ngel\s*(liste|:)|^m[äa]ngel$|(geringe|erhebliche|gefährliche)\s+m[äa]ngel\s*:|hinweise?\s*(\(.*\))?\s*:|^hinweise?$|^bemerkungen?\s*:?)/i;
   const stop=/(nächste|naechste|prüfingenieur|sachverständige|unterschrift|plakette|zugeteilt|gebühr|betrag|summe|rechnung|mwst|ust\.|datum|ort,|seite\s+\d|untersuchungsergebnis\s*:?\s*$)/i;
   const none=/(keine|ohne)\s+(festgestellten?\s+)?m[äa]ngel|m[äa]ngelfrei/i;
   for(const l of lines){
     if(!l){continue}
     if(start.test(l)){
-      inBlock=true;blockSev=/hinweis|bemerkung|empfehlung/i.test(l)?"Hinweis":sevOf(l);
+      inBlock=true;cur=null;blockSev=/hinweis|bemerkung|empfehlung/i.test(l)?"Hinweis":sevOf(l);
       const rest=l.replace(start,"").replace(/^[\s:–-]+/,"");
       if(rest.length>6&&!none.test(rest)) out.push(mk(rest,blockSev));
       continue;
     }
+    if(!inBlock&&(m0=l.match(ENTRY))&&m0[4]){inBlock=true;blockSev=null;cur=null}
     if(!inBlock) {
       // einzelne Zeilen mit Mängelcode am Ende, z. B. "1.1.11 Bremsleitung angerostet  GM"
       if(/^\d{1,2}(\.\d{1,2}){1,3}\s+\S/.test(l)&&/\b(gm|em|gefm|vu)\s*$/i.test(l)) out.push(mk(l,null));
       continue;
     }
-    if(stop.test(l)){inBlock=false;continue}
-    if(none.test(l)||l.length<6||/^(nr\.?|code|mangel(beschreibung)?|beschreibung|bewertung|klasse)\b/i.test(l)) continue;
+    if(stop.test(l)||(coded&&after.test(l))){inBlock=false;cur=null;continue}
+    if(none.test(l)||/^(nr\.?|code|mangel(beschreibung)?|beschreibung|bewertung|klasse)\b/i.test(l)) continue;
+    // Eintrag mit Code, z. B. "*4.1.2a (EM)", "-DF4.1.4 (EM) Text"; Beschreibung kann in Folgezeilen stehen
+    const em=l.match(ENTRY);
+    if(em){const t=l.slice(em[0].length).trim();cur={text:t,sev:em[4]?sevOf(em[4]):null,n:t?1:0};coded=true;out.push(cur);continue}
+    if(cur&&cur.n<2&&!/[.:]$/.test(cur.text)&&!/^\(?\d+\)/.test(l)){cur.text=(cur.text+" "+l).trim();cur.n++;continue}
+    cur=null;
+    if(coded) continue; // in Listen mit Mängelcodes zählen nur Einträge mit Code
+    if(l.length<6) continue;
     out.push(mk(l,blockSev));
   }
   function mk(l,bs){
@@ -609,6 +654,7 @@ function parseDefects(T){
     const text=l.replace(/^\d{1,2}(\.\d{1,2}){1,3}\s*/,"").replace(/\s*\b(gm|em|gefm|vu)\s*$/i,"").replace(/\s*\((geringer|erheblicher|gefährlicher)\s+mangel\)\s*/i,"").replace(/^[-•*·]\s*/,"").replace(/\s{2,}/g," ").trim();
     return {text,sev};
   }
+  for(const x of out){delete x.n;x.sev=x.sev||blockSev||"gering";x.text=x.text.replace(/[‚„\\|_~$;!]+/g," ").replace(/\s+\b[a-z]\b(?=\s)/g,m=>/\s[aeiou]$/i.test(m)?m:"").replace(/\s{2,}/g," ").replace(/\s+([,.])/g,"$1").trim()}
   const seen=new Set();return out.filter(x=>x.text.length>3&&!seen.has(x.text.toLowerCase())&&seen.add(x.text.toLowerCase())).slice(0,20);
 }
 
@@ -1027,6 +1073,7 @@ function reviewForm(ctx){
       <label for="d_date">Datum</label><input id="d_date" type="date" value="${esc(p.date)}">${hint("date")}
       <label for="d_title">Leistung</label><input id="d_title" value="${esc(p.title)}" placeholder="z. B. Inspektion, Ölwechsel">${hint("title")}
       <label for="d_ws">Aussteller</label><input id="d_ws" value="${esc(p.workshop)}">${hint("workshop")}
+      ${(()=>{const dub=p.dub||dubFrom(res&&res.qr||(ctx.doc&&ctx.doc.qr),res&&res.text);return dub||p.cat==="HU/AU"?`<label for="d_dub">DUB Such-ID (KBA)</label><input id="d_dub" value="${esc(dub)}" style="font-family:var(--f-mono)" autocapitalize="characters" placeholder="z. B. bei HU-Berichten neben dem QR-Code">`:""})()}
       <label for="d_km">km-Stand</label><input id="d_km" type="number" inputmode="numeric" min="0" value="${esc(p.km)}">${hint("km")}
       <label for="d_cost">Betrag (€)</label><input id="d_cost" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(p.cost)}">${hint("cost")}
       <div class="nextrows" id="lnkbox"><span class="label">Verknüpfte Belege</span><div id="lnkrows"></div></div>
@@ -1065,12 +1112,12 @@ function readReview(){
   const g=id=>$("#"+id).value.trim();
   const next=[...document.querySelectorAll("#nrows .nextrow")].map(r=>({label:r.querySelector(".n_l").value.trim(),date:r.querySelector(".n_d").value,km:r.querySelector(".n_k").value?+r.querySelector(".n_k").value:""})).filter(n=>n.label&&n.date);
   const defects=[...document.querySelectorAll("#defrows .defrow")].map(r=>({text:r.querySelector(".df_x").value.trim(),sev:r.querySelector(".df_s").value,take:r.querySelector(".df_t").checked})).filter(x=>x.text);
-  return {links:[...document.querySelectorAll("#lnkrows .lk_l:checked")].map(x=>x.value),defects,dmgs:[...document.querySelectorAll("#dmgrows .dm_l:checked")].map(x=>x.value),vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
+  return {links:[...document.querySelectorAll("#lnkrows .lk_l:checked")].map(x=>x.value),dub:$("#d_dub")?$("#d_dub").value.trim().toUpperCase():"",defects,dmgs:[...document.querySelectorAll("#dmgrows .dm_l:checked")].map(x=>x.value),vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
 }
 async function saveReview(){
   const f=readReview();
   if(!f.date){toast("Bitte ein Datum eintragen.");return}
-  const fields={cat:f.cat,date:f.date,title:f.title,workshop:f.workshop,km:f.km,cost:f.cost,next:f.next,defects:f.defects.map(({text,sev})=>({text,sev}))};
+  const fields={dub:f.dub,cat:f.cat,date:f.date,title:f.title,workshop:f.workshop,km:f.km,cost:f.cost,next:f.next,defects:f.defects.map(({text,sev})=>({text,sev}))};
   if(reviewCtx.doc){
     const docId=reviewCtx.doc.id;let moved=false;
     await mutate(a=>{
@@ -1150,6 +1197,7 @@ async function viewDoc(d){
     ${(()=>{const dm=akte.vehicles.flatMap(x=>x.damages||[]).find(x=>x.repairDocId===d.id);return dm?`<div class="infobox">Reparatur zum Schaden <b>${esc(dm.title)}</b> vom ${dfmt(dm.date)}</div>`:""})()}
     ${(d.defects||[]).length?`<div class="panel"><h2>Mängel und Hinweise <span>${d.defects.length}</span></h2>${d.defects.map(x=>`<div class="setrow"><span>${esc(x.text)}</span><span class="pill ${x.sev==="Hinweis"?"ok":x.sev==="gering"?"warn":"crit"}">${esc(x.sev)}</span></div>`).join("")}</div>`:""}
     ${qrBlock(d.qr,false)}
+    ${d.dub&&!(d.qr||[]).some(t=>/kba[-\w.]*\.de\/dub\//i.test(t))?`<div class="panel"><h2>Digitaler Untersuchungsbericht (KBA)</h2><div class="setrow"><span>DUB Such-ID <b style="font-family:var(--f-mono)">${esc(d.dub)}</b></span><a class="btn ghost sm" href="https://www.kba-online.de/dub/" target="_blank" rel="noopener noreferrer">KBA-Seite</a></div></div>`:""}
     ${(()=>{const v=akte.vehicles.find(x=>x.docs.includes(d));if(!v) return "";const ld=[...linkedIds(v,d.id)].map(i=>v.docs.find(z=>z.id===i)).filter(Boolean);
       const fixes=(v.damages||[]).filter(z=>z.repairDocId===d.id),from=(v.damages||[]).filter(z=>z.sourceDocId===d.id);
       if(!ld.length&&!fixes.length&&!from.length) return "";
@@ -1405,7 +1453,7 @@ async function analyzeVehicle(v,force){
     }catch(e){errs.push(`${d.file}: ${e.message}`)}
   }
   await mutate(a=>{const x=a.vehicles.find(z=>z.id===v.id);for(const d of x.docs){const r=res[d.id];if(!r)continue;
-    Object.assign(d,{hash:r.hash,text:r.text,qr:(d.qr&&d.qr.length)?d.qr:r.qr,analyzed:todayISO()});
+    Object.assign(d,{hash:r.hash,text:r.text,qr:(d.qr&&d.qr.length)?d.qr:r.qr,analyzed:todayISO()});if(!d.dub){const db=dubFrom(d.qr,d.text);if(db)d.dub=db}
     if(d.cat==="HU/AU"&&!(d.defects&&d.defects.length)){const df=parseDefects(r.text);if(df.length)d.defects=df}}});
   const V2=V(v.id);const f=[];
   // Duplikate (gleiche Datei)
