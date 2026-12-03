@@ -588,6 +588,51 @@ async function scanQR(src){
   return out;
 }
 function parseEPC(t){const l=String(t).split(/\r?\n/);if(l[0]!=="BCD"||l.length<7)return null;const amt=(l[7]||"").match(/^EUR(\d+(?:\.\d{1,2})?)/);return {name:l[5]||"",iban:l[6]||"",amount:amt?+amt[1]:"",ref:(l[9]||l[10]||"").trim()}}
+
+/* ===================== Optional: Auslesen mit KI (OpenAI) =====================
+   Nur auf Knopfdruck. Der Schlüssel bleibt in diesem Browser (localStorage). Aufruf direkt an api.openai.com, kein eigener Server. */
+const AI_PRICES={"gpt-5-mini":[0.25,2],"gpt-5-nano":[0.05,0.4],"gpt-5.4-mini":[0.75,4.5],"gpt-5.4-nano":[0.2,1.25],"gpt-4.1-mini":[0.4,1.6],"gpt-4o-mini":[0.15,0.6]};
+const aiKey=()=>LS.get("fa.oaKey")||"", aiModel=()=>LS.get("fa.oaModel")||"gpt-5-mini";
+function aiEstimate(){const p=AI_PRICES[aiModel()];if(!p) return "Kosten je nach Modell, siehe openai.com/api/pricing";
+  const usd=(2500*p[0]+2500*p[1])/1e6;return `ca. ${Math.max(0.1,usd*100).toFixed(1).replace(".",",")} US-Cent pro Beleg (${aiModel()})`}
+function aiCost(u){const p=AI_PRICES[aiModel()];if(!u||!p) return "";const usd=((u.input_tokens||0)*p[0]+(u.output_tokens||0)*p[1])/1e6;return `ca. ${(usd*100).toFixed(2).replace(".",",")} US-Cent`}
+const blobToDataURL=b=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>no(r.error);r.readAsDataURL(b)});
+async function aiRead(file){
+  const key=aiKey();if(!key) throw new Error("Bitte zuerst deinen OpenAI-Schlüssel eintragen.");
+  const isPdf=/pdf$/i.test(file.type)||/\.pdf$/i.test(file.name||"");
+  if(!isPdf) file=await prepImage(file);
+  const url=await blobToDataURL(file);
+  const S={type:"string"},N={type:["number","null"]};
+  const schema={type:"object",additionalProperties:false,required:["cat","date","km","cost","workshop","title","fin","plate","dub","next","defects","text"],properties:{
+    cat:{type:"string",enum:CATS},date:{type:"string",description:"Belegdatum YYYY-MM-DD oder leer"},km:N,cost:{...N,description:"Gesamtbetrag brutto in EUR"},
+    workshop:{...S,description:"Aussteller: Werkstatt, Prüforganisation, Versicherung …"},title:{...S,description:"kurze Beschreibung der Leistung, max. 60 Zeichen"},
+    fin:S,plate:S,dub:{...S,description:"DUB Such-ID des KBA (bei HU-Berichten), sonst leer"},
+    next:{type:"array",items:{type:"object",additionalProperties:false,required:["label","date","km"],properties:{label:S,date:{...S,description:"YYYY-MM-DD; bei Monat/Jahr den Monatsletzten"},km:N}}},
+    defects:{type:"array",items:{type:"object",additionalProperties:false,required:["text","sev"],properties:{text:{...S,description:"Mangel ohne Code, vollständiger Satz"},sev:{type:"string",enum:["Hinweis","gering","erheblich","gefährlich","verkehrsunsicher"]}}}},
+    text:{...S,description:"vollständiger Text des Belegs"}}};
+  const prompt=`Lies diesen deutschen Fahrzeugbeleg (Rechnung, HU-/AU-Bericht, Inspektion, Versicherung …) aus und fülle die Felder. Unbekanntes leer lassen bzw. null. Fällige Termine (nächste HU, nächste Inspektion, nächster Ölwechsel …) in "next". Bei HU-Berichten alle festgestellten Mängel in "defects" (GM=gering, EM=erheblich, GefM=gefährlich, VU=verkehrsunsicher, Hinweise/Empfehlungen=Hinweis). Heute ist ${todayISO()}.`;
+  const body={model:aiModel(),input:[{role:"user",content:[{type:"input_text",text:prompt},isPdf?{type:"input_file",filename:file.name||"beleg.pdf",file_data:url}:{type:"input_image",image_url:url,detail:"high"}]}],
+    text:{format:{type:"json_schema",name:"beleg",strict:true,schema}}};
+  if(/^gpt-5/.test(aiModel())) body.reasoning={effort:"minimal"};
+  const r=await withTimeout(fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(body)}),120000,"OpenAI hat nicht geantwortet.");
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(r.status===401?"OpenAI-Schlüssel ungültig.":r.status===429?"OpenAI: Limit erreicht oder kein Guthaben.":"OpenAI: "+((j.error&&j.error.message)||r.status));
+  const out=(j.output||[]).flatMap(o=>o.content||[]).find(c=>c.type==="output_text");
+  if(!out) throw new Error("OpenAI hat keine Daten geliefert.");
+  const d=JSON.parse(out.text);
+  const p={cat:CATS.includes(d.cat)?d.cat:"Sonstiges",date:/^\d{4}-\d{2}-\d{2}$/.test(d.date)?d.date:"",km:d.km??"",cost:d.cost??"",workshop:d.workshop||"",title:d.title||"",fin:d.fin||"",plate:d.plate||"",dub:d.dub||"",
+    next:(d.next||[]).filter(n=>n.label&&/^\d{4}-\d{2}-\d{2}$/.test(n.date)).map(n=>({label:n.label,date:n.date,km:n.km??""})),defects:(d.defects||[]).filter(x=>x.text),unsure:{}};
+  return {p,text:d.text||"",cost:aiCost(j.usage),usage:j.usage};
+}
+function aiBox(ctx){
+  return `<div class="panel aibox"><div class="setrow"><span style="min-width:0"><b>Mit KI auslesen</b>${ctx.ai?` <span class="pill ok">ausgelesen</span>`:""}<br><small class="note">Optional, genauer bei schlechten Fotos. Der Beleg wird dafür an OpenAI gesendet. ${esc(aiEstimate())}, abgerechnet über deinen eigenen OpenAI-Schlüssel.${ctx.ai&&ctx.ai.cost?` Dieser Abruf: ${esc(ctx.ai.cost)}.`:""}</small></span>
+    <button class="btn ghost sm" type="button" data-act="aiscan">${ctx.ai?"Erneut":"Mit KI auslesen"}</button></div>
+    <details ${aiKey()?"":""}><summary class="note">OpenAI-Schlüssel und Modell ${aiKey()?"(hinterlegt)":"(noch nicht hinterlegt)"}</summary>
+      <div class="form" style="margin-top:8px"><label for="ai_key">API-Schlüssel</label><input id="ai_key" type="password" value="${esc(aiKey())}" placeholder="sk-…" autocomplete="off" spellcheck="false">
+      <label for="ai_model">Modell</label><input id="ai_model" value="${esc(aiModel())}" spellcheck="false">
+      <small class="note">Wird nur in diesem Browser gespeichert. Schlüssel anlegen: platform.openai.com/api-keys</small>
+      <div class="row-actions"><button class="btn sm" type="button" data-act="aikeysave">Speichern</button>${aiKey()?`<button class="btn ghost sm" type="button" data-act="aikeydel">Schlüssel entfernen</button>`:""}</div></div></details></div>`;
+}
 /* KBA: Digitaler Untersuchungsbericht (DUB) */
 function dubFrom(qr,text){
   for(const t of qr||[]){const m=String(t).match(/kba[-\w.]*\.de\/dub\/.*?zugriffsdaten\/([A-Z0-9]{8,16})/i);if(m) return m[1].toUpperCase()}
@@ -1059,7 +1104,7 @@ function showDup(item,{v,d}){
 }
 function reviewForm(ctx){
   reviewCtx=ctx;const {item,res,p}=ctx;const edit=!!ctx.doc;
-  const vid=edit?ctx.vid:(cur()&&!cur().archived?cur().id:(activeVehicles()[0]||akte.vehicles[0]).id);
+  const vid=edit||ctx.vid?ctx.vid:(cur()&&!cur().archived?cur().id:(activeVehicles()[0]||akte.vehicles[0]).id);
   const hint=k=>p.unsure&&p.unsure[k]?`<span class="hint">unsicher, bitte prüfen</span>`:"";
   openDrawer(`${dhead(`${edit?"Beleg bearbeiten":"Datenblatt · bitte prüfen und korrigieren"}${!edit&&queue.length?` · noch ${queue.length} weitere`:""}`,item.name)}
   <div class="review"><div class="pv" id="pv">${res&&res.preview?"":`<p class="note">Keine Vorschau</p>`}</div>
@@ -1067,6 +1112,7 @@ function reviewForm(ctx){
     ${(()=>{if(edit||!p.date) return "";const m=findDup(d=>d.date===p.date&&((p.cost!==""&&d.cost!==""&&d.cost!=null&&+d.cost===+p.cost)||(p.km&&+d.km===+p.km&&d.cat===p.cat)));
       return m?`<div class="inbox"><span><b>Möglicherweise doppelt:</b> ${esc(m.v.plate||m.v.name)} · ${esc(m.d.cat)} vom ${dfmt(m.d.date)} · ${esc(m.d.title||"")}${m.d.cost!==""&&m.d.cost!=null?" · "+eur(m.d.cost):""}. Gleiches Datum und gleicher Betrag oder km-Stand. Wenn es derselbe Beleg ist: „Überspringen“.</span></div>`:""})()}
     ${qrBlock(res&&res.qr||(ctx.doc&&ctx.doc.qr),true)}
+    ${aiBox(ctx)}
     <form class="form" id="dform">
       <label for="d_v">Fahrzeug</label><select id="d_v">${akte.vehicles.filter(x=>!x.archived||x.id===vid).map(x=>`<option value="${x.id}" ${x.id===vid?"selected":""}>${esc(x.name)}${x.plate?" ("+esc(x.plate)+")":""}</option>`).join("")}</select>
       <label for="d_cat">Art</label><select id="d_cat">${CATS.map(c=>`<option ${c===p.cat?"selected":""}>${c}</option>`).join("")}</select>${hint("cat")}
@@ -1306,6 +1352,19 @@ document.addEventListener("click",async e=>{
     case "analyze": if(!v.docs.length){toast("Noch keine Belege.");return} return analyzeVehicle(v,false);
     case "anastop": anaCancel=true;b.textContent="Wird abgebrochen …";return;
     case "anaapply": b.disabled=true;try{await applyAnalysis()}finally{b.disabled=false}return;
+    case "aikeysave": LS.set("fa.oaKey",$("#ai_key").value.trim()||null);LS.set("fa.oaModel",$("#ai_model").value.trim()||null);toast("Gespeichert.");b.closest("details").open=false;b.closest(".aibox").outerHTML=aiBox(reviewCtx);return;
+    case "aikeydel": LS.set("fa.oaKey",null);toast("Schlüssel entfernt.");b.closest(".aibox").outerHTML=aiBox(reviewCtx);return;
+    case "aiscan": {
+      if(!aiKey()){const dt=b.closest(".aibox").querySelector("details");dt.open=true;$("#ai_key").focus();toast("Bitte zuerst deinen OpenAI-Schlüssel eintragen.");return}
+      const ctx=reviewCtx;b.disabled=true;b.textContent="KI liest …";
+      try{let f=ctx.file;if(!f&&ctx.doc){const bl=await store.getFile(ctx.doc.file);const nm=ctx.doc.file.split("/").pop();f=bl&&new File([bl],nm,{type:bl.type||(/\.pdf$/i.test(nm)?"application/pdf":"image/jpeg")})}if(!f) throw new Error("Datei nicht gefunden.");
+        const r=await aiRead(f);const keep=ctx.doc?{...ctx.p}:{};
+        const vsel=$("#d_v")&&$("#d_v").value;
+        ctx.res={...(ctx.res||{}),text:r.text||(ctx.res&&ctx.res.text)||""};
+        reviewForm({...ctx,p:{...keep,...r.p},ai:{cost:r.cost},vid:vsel||ctx.vid});
+        toast("Mit KI ausgelesen. Bitte prüfen.");
+      }catch(e){toast(e.message);b.disabled=false;b.textContent="Mit KI auslesen"}
+      return}
     case "defrescan": {b.disabled=true;b.textContent="Wird ausgelesen …";try{const f=await prepImage(await store.getFile(reviewCtx.doc.file));const r=await extract(f);reviewCtx.res.text=r.text;const ds=parseDefects(r.text);
       const have=[...document.querySelectorAll("#defrows .df_x")].map(x=>x.value.toLowerCase());ds.filter(x=>!have.includes(x.text.toLowerCase())).forEach(x=>addDefRow(x,x.sev!=="Hinweis"));
       toast(ds.length?`${ds.length} Einträge gefunden. Angehakte werden beim Speichern als Schaden angelegt.`:"Keine Mängel im Text gefunden.")}catch(err){toast(err.message)}b.remove();return}
