@@ -159,6 +159,14 @@ td.num,th.num{text-align:right}
 .plrow{display:grid;grid-template-columns:auto minmax(0,1.6fr) auto auto minmax(0,1.4fr) auto;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.plrow input{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);min-width:0;width:100%}.plnum{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.plnum input{width:84px}.plnote{grid-column:2/-1}.plon{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.wrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.wrow input,.wrow select{min-width:0}
 @media(max-width:640px){.plrow{grid-template-columns:auto 1fr auto}.plrow .pl_l{grid-column:2/3}.plnum,.plrow .pl_w{grid-column:1/-1}}
 .sb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px 18px}.sb-c{display:flex;flex-direction:column;gap:2px;min-width:0}.sb-v{font-weight:600;overflow-wrap:anywhere}
+.headmain{display:flex;gap:18px;align-items:flex-start;min-width:0}
+.vphoto{flex:none;width:168px;height:118px;border-radius:16px;overflow:hidden;border:1px solid var(--line-2,var(--line));padding:0;background:var(--surface-2);box-shadow:var(--sh,none);display:grid;place-items:center}
+.vphoto img{width:100%;height:100%;object-fit:cover;display:block}
+.vphoto.empty{border:1.5px dashed var(--line);box-shadow:none;color:var(--muted);display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;font-size:13px;font-weight:600}
+.vphoto.empty svg{width:22px;height:22px}.vphoto.wide{width:100%;height:120px}
+.vthumb{width:100%;height:84px;object-fit:cover;border-radius:10px;display:block}
+.sbphoto{width:100%;max-height:340px;object-fit:cover;border-radius:14px;display:block}
+@media(max-width:600px){.headmain{flex-direction:column;gap:12px}.vphoto{width:100%;height:190px}.side .vthumb{display:none}}
 .tlbtn{background:none;border:0;padding:0;color:var(--accent,#1d4ed8);text-decoration:underline;cursor:pointer;font:inherit}
 .nextrows{display:flex;flex-direction:column;gap:6px;grid-column:1/-1}
 .nextrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.9fr) auto;gap:6px}
@@ -764,6 +772,16 @@ function aiBox(ctx){
       <div class="row-actions"><button class="btn sm" type="button" data-act="aikeysave">Speichern</button>${aiKey()?`<button class="btn ghost sm" type="button" data-act="aikeydel">Schlüssel entfernen</button>`:""}</div></div></details></div>`;
 }
 
+/* ===================== Fahrzeugfoto ===================== */
+async function setVehiclePhoto(vid,f){
+  const file=await prepImage(f);let src;try{src=await createImageBitmap(file)}catch(e){const im=new Image();im.src=URL.createObjectURL(file);await im.decode();src=im}
+  const w=src.width||src.naturalWidth,h=src.height||src.naturalHeight,k=Math.min(1,900/Math.max(w,h));const c=document.createElement("canvas");c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext("2d").drawImage(src,0,0,c.width,c.height);
+  const thumb=c.toDataURL("image/jpeg",.78);
+  const v=V(vid);const dir=vFolder(v);const ext=(file.name.split(".").pop()||"jpg").toLowerCase();const path=join(dir,"Fahrzeugfoto."+ext);
+  if(v.photo&&v.photo!==path) try{await store.remove(v.photo)}catch(e){}
+  await store.write(path,file);
+  await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.photo=path;x.photoThumb=thumb});
+}
 /* ===================== Fahrzeug-Steckbrief ===================== */
 const SPEC_GROUPS=[
   ["Fahrzeug",[["make","Hersteller","D.1"],["model","Modell / Handelsname","D.3"],["variant","Typ / Variante / Version","D.2"],["hsn","Schlüssel-Nr. HSN","2.1"],["tsn","Schlüssel-Nr. TSN","2.2"],["cls","Fahrzeugklasse / Aufbau","J / 5"],["color","Farbe","R"]]],
@@ -780,7 +798,7 @@ function steckbrief(v){
   const tyre=[...v.docs].filter(d=>d.cat==="Reifen").sort((a,b)=>b.date.localeCompare(a.date))[0];
   const cost=v.docs.reduce((t,d)=>t+(+d.cost||0),0);
   const cell=(l,val,sub)=>`<div class="sb-c"><span class="label">${esc(l)}</span><span class="sb-v">${val===""||val==null?`<span class="note">–</span>`:val}</span>${sub?`<span class="due-d">${esc(sub)}</span>`:""}</div>`;
-  const top=`<div class="panel"><h2>${esc(v.name)}${v.plate?` <span>${esc(v.plate)}</span>`:""}</h2><div class="sb-grid">
+  const top=`<div class="panel"><h2>${esc(v.name)}${v.plate?` <span>${esc(v.plate)}</span>`:""}</h2>${v.photoThumb?`<img class="sbphoto" src="${v.photoThumb}" alt="Foto ${esc(v.name)}">`:`<button class="vphoto empty wide" type="button" data-act="vphoto">${ICON.cam}<span>Fahrzeugfoto hinzufügen</span></button>`}<div class="sb-grid">
     ${cell("Kennzeichen",esc(v.plate||""))}${cell("FIN",v.fin?`<span style="font-family:var(--f-mono)">${esc(v.fin)}</span>`:"")}${cell("Erstzulassung",v.ez?dfmt(v.ez):"")}${cell("Im Besitz seit",v.since?dfmt(v.since):"")}
     ${cell("Kilometerstand",v.km?kmf(v.km):"")}${cell("Nächste HU",hu?mfmt(hu.date):"",hu?status(hu.date).txt:"")}${cell("Letzte Inspektion",insp?dfmt(insp.date):"",insp&&insp.km?kmf(insp.km):"")}${cell("Letzter Reifen-Eintrag",tyre?dfmt(tyre.date):"",tyre?tyre.title:"")}
     ${cell("Belege",String(v.docs.length))}${cell("Kosten gesamt",cost?eur(cost):"")}</div></div>`;
@@ -1275,7 +1293,7 @@ function render(){
   <div class="app">
     <aside class="side"><div class="label">Fahrzeuge</div>
       ${act.length>1?`<button class="vbtn all" type="button" data-v="${ALL}" aria-current="${ui.vid===ALL}"><span class="vname">Alle Fahrzeuge</span><span class="vmeta">${act.length} Fahrzeuge · Fristen</span></button>`:""}
-      ${list.map(x=>`<button class="vbtn" type="button" data-v="${x.id}" aria-current="${x.id===ui.vid}">${x.plate?plate(x.plate):""}<span class="vname">${esc(x.name)}${x.archived?" (archiviert)":""}</span><span class="vmeta">${kmf(x.km)} · ${x.docs.length} Belege</span></button>`).join("")}
+      ${list.map(x=>`<button class="vbtn" type="button" data-v="${x.id}" aria-current="${x.id===ui.vid}">${x.photoThumb?`<img class="vthumb" src="${x.photoThumb}" alt="">`:""}${x.plate?plate(x.plate):""}<span class="vname">${esc(x.name)}${x.archived?" (archiviert)":""}</span><span class="vmeta">${kmf(x.km)} · ${x.docs.length} Belege</span></button>`).join("")}
       <button class="addv" type="button" data-act="vnew">+ Fahrzeug</button>
       ${arch.length?`<button class="linkbtn" type="button" data-act="toggleArch">${ui.showArchive?"Archiv ausblenden":`Archiv (${arch.length})`}</button>`:""}
     </aside>
@@ -1302,9 +1320,9 @@ function vehicleView(v){
   const openD=(v.damages||[]).filter(isOpenDmg).length;
   const tabs=[["uebersicht","Übersicht"],["termine","Termine"],["belege","Belege"],["schaeden",`Schäden${openD?` (${openD} offen)`:""}`],["steckbrief","Steckbrief"],["verkauf","Verkaufsmappe"]];
   let h=`${inboxBanner()}
-  <div class="head"><div style="display:flex;flex-direction:column;gap:8px;min-width:0">${plate(v.plate,"lg")}<h1>${esc(v.name)}</h1>${v.archived?`<span class="archtag">archiviert / verkauft</span>`:""}
+  <div class="head"><div class="headmain">${v.photoThumb?`<button class="vphoto" type="button" data-act="vphotoview" title="Fahrzeugfoto"><img src="${v.photoThumb}" alt="Foto ${esc(v.name)}"></button>`:`<button class="vphoto empty" type="button" data-act="vphoto" title="Fahrzeugfoto hinzufügen">${ICON.cam}<span>Foto</span></button>`}<div style="display:flex;flex-direction:column;gap:8px;min-width:0">${plate(v.plate,"lg")}<h1>${esc(v.name)}</h1>${v.archived?`<span class="archtag">archiviert / verkauft</span>`:""}
     <div class="facts"><span>EZ <b>${mfmt(v.ez)}</b></span><span>Im Besitz seit <b>${mfmt(v.since)}</b></span><span>Kilometerstand <b>${kmf(v.km)}</b></span>${v.fin?`<span>FIN <b style="font-family:var(--f-mono);font-size:12px">${esc(v.fin)}</b></span>`:""}</div>
-    <div class="row-actions" style="display:flex"><button class="btn ghost sm" type="button" data-act="vedit">Fahrzeug bearbeiten</button></div></div>
+    <div class="row-actions" style="display:flex"><button class="btn ghost sm" type="button" data-act="vedit">Fahrzeug bearbeiten</button><button class="btn ghost sm" type="button" data-act="vphoto">${v.photoThumb?"Foto ändern":"Foto hinzufügen"}</button></div></div></div>
     <div class="row-actions"><button class="btn ghost" type="button" data-act="upload">${ICON.file}Datei hinzufügen</button><button class="btn" type="button" data-act="camera">${ICON.cam}Beleg fotografieren</button><button class="btn ghost" type="button" data-act="entry">+ Eintrag ohne Beleg</button></div></div>
   <div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button class="tab" role="tab" type="button" data-tab="${k}" aria-selected="${ui.tab===k}">${l}</button>`).join("")}</div>`;
   if(ui.tab==="uebersicht") h+=overview(v);
@@ -1691,6 +1709,7 @@ function summaryHTML(v,sel){
 <style>body{font-family:system-ui,Segoe UI,sans-serif;color:#111;background:#fff;margin:32px;font-size:13px}h1{font-size:24px;margin:0 0 4px}.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;margin-top:16px}th,td{border-bottom:1px solid #ccc;padding:6px 8px;text-align:left;vertical-align:top}th{font-size:11px;text-transform:uppercase;color:#555}.facts{color:#444;display:flex;gap:6px 18px;flex-wrap:wrap}@media (max-width:600px){body{margin:16px}}@media print{body{margin:12mm}}</style></head><body>
 <h1>Fahrzeug-Historie: ${esc(v.name)}</h1>
 <div class="facts">${v.plate?`<span>Kennzeichen ${esc(v.plate)}</span>`:""}${v.fin?`<span>FIN ${esc(v.fin)}</span>`:""}<span>Erstzulassung ${mfmt(v.ez)}</span><span>Kilometerstand ${kmf(v.km)}</span>${lastHU?`<span>Nächste HU ${mfmt(lastHU.date)}</span>`:""}<span>Stand ${dfmt(todayISO())}</span></div>
+${v.photoThumb?`<img src="${v.photoThumb}" alt="Fahrzeugfoto" style="width:100%;max-width:640px;border-radius:12px;margin:12px 0;display:block">`:""}
 ${(()=>{const s=v.specs||{};const rows=SALE_SPEC_KEYS.filter(k=>s[k]).map(k=>{const l=SPEC_GROUPS.flatMap(g=>g[1]).find(x=>x[0]===k)[1];return `<tr><td style="color:#555;width:40%">${esc(l)}</td><td>${esc(s[k])}${k==="kw"&&psOf(s[k])?` (${psOf(s[k])} PS)`:""}</td></tr>`}).join("");return rows?`<h2 style="font-size:16px;margin:18px 0 6px">Fahrzeug-Steckbrief</h2><div class="tw"><table><tbody>${rows}</tbody></table></div>`:""})()}
 <div class="tw"><table><thead><tr><th>Datum</th><th style="text-align:right">km</th><th>Art</th><th>Leistung</th><th>Werkstatt / Prüfstelle</th>${SALE.prices?`<th style="text-align:right">Betrag</th>`:""}<th>Datei</th></tr></thead><tbody>${rows}</tbody></table></div>
 <p style="color:#666;margin-top:16px">Alle aufgeführten Belege liegen als Datei in diesem Ordner.</p></body></html>`;
@@ -1785,6 +1804,11 @@ document.addEventListener("click",async e=>{
     case "calon": {try{await requestCalToken();LS.set("fa.calon","1");await calSync(false)}catch(e){toast(e.message)}if($("#calbox")) $("#calbox").outerHTML=calBox();return}
     case "caloff": LS.set("fa.calon",null);toast("Kalender-Abgleich aus. Bereits eingetragene Termine bleiben im Kalender.");$("#calbox").outerHTML=calBox();return;
     case "calsync": {try{if(!calToken()) await requestCalToken();await calSync(false)}catch(e){toast(e.message)}return}
+    case "vphoto": {const vid=v.id;const i=document.createElement("input");i.type="file";i.accept="image/*,.heic,.heif";i.hidden=true;document.body.appendChild(i);
+      i.onchange=async()=>{const f=i.files[0];i.remove();if(!f) return;try{toast("Foto wird gespeichert …");await setVehiclePhoto(vid,f);render();toast("Fahrzeugfoto gespeichert.")}catch(e){toast(e.message)}};i.click();return}
+    case "vphotoview": {openDrawer(`${dhead("Fahrzeugfoto",v.name)}<div class="viewer"><img src="${v.photoThumb}" alt="Foto"></div><div class="row-actions" id="vacts"><button class="btn ghost sm" type="button" data-act="vphoto">Foto ändern</button><button class="btn danger sm" type="button" data-act="vphotodel">Foto entfernen</button></div>`,true);
+      if(v.photo) store.getFile(v.photo).then(f=>{const im=document.querySelector("#ov .viewer img");if(im) im.src=URL.createObjectURL(f)}).catch(()=>{});return}
+    case "vphotodel": {const vid=v.id,p=v.photo;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);delete x.photo;delete x.photoThumb});if(p) try{await store.remove(p)}catch(e){}closeDrawer();render();toast("Foto entfernt.");return}
     case "theme": {const o=["auto","light","dark"];const n=o[(o.indexOf(LS.get("fa.theme")||"auto")+1)%3];LS.set("fa.theme",n==="auto"?null:n);applyTheme();render();toast(n==="auto"?"Farbschema: automatisch":n==="dark"?"Farbschema: dunkel":"Farbschema: hell");return}
     case "duedone": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.doneDues=x.doneDues||{};x.doneDues[k]={date:todayISO()}});render();toast("Als erledigt markiert.");return}
     case "dueundo": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);if(x.doneDues) delete x.doneDues[k]});render();toast("Wieder offen.");return}
