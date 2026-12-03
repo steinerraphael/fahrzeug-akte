@@ -185,6 +185,10 @@ details pre{white-space:pre-wrap;font-family:var(--f-mono);font-size:11.5px;back
 .sharelink{font-family:var(--f-mono);font-size:12px;background:var(--surface-2);padding:8px 10px;border-radius:6px;overflow-wrap:anywhere;user-select:all}
 .fab{display:none;position:fixed;right:18px;bottom:calc(18px + var(--sab));width:60px;height:60px;border-radius:50%;border:0;background:var(--accent);color:var(--on-accent);box-shadow:0 4px 14px rgba(0,0,0,.25);z-index:15;place-items:center}
 .fab svg{width:28px;height:28px}
+.defrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;align-items:center}
+.defrow input.df_x,.defrow select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);min-height:36px;width:100%}
+.defchk{font-size:12px;color:var(--muted);display:flex;gap:4px;align-items:center;white-space:nowrap}
+@media (max-width:600px){.defrow{grid-template-columns:auto 1fr auto}.defrow .df_x{grid-column:1/-1;grid-row:1}}
 .dlist{display:flex;flex-direction:column;gap:8px}
 .thumbs{display:flex;flex-wrap:wrap;gap:8px}
 .thumb{position:relative;width:96px;height:96px;border-radius:6px;overflow:hidden;border:1px solid var(--line);background:var(--surface-2);padding:0;display:block}
@@ -533,6 +537,40 @@ function endOfMonth(m,y){y=+y;if(y<100)y+=2000;const t=new Date(Date.UTC(y,+m,0)
 function addMonths(iso,n){const d=new Date(iso+"T00:00:00Z");return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+n+1,0)).toISOString().slice(0,10)}
 const num = s => +String(s).replace(/[.\s]/g,"").replace(",",".");
 
+/* Mängel aus HU-/Prüfberichten (TÜV, DEKRA, GTÜ, KÜS …) */
+const SEV_RE=[["verkehrsunsicher",/\bvu\b|verkehrsunsicher/i],["gefährlich",/\bgefm\b|gefährliche?r?\s+m[äa]ngel/i],["erheblich",/\bem\b|erhebliche?r?\s+m[äa]ngel/i],["gering",/\bgm\b|geringe?r?\s+m[äa]ngel/i],["Hinweis",/^\s*(hinweis|hinweise|empfehlung|bemerkung)/i]];
+function sevOf(l){for(const [s,re] of SEV_RE) if(re.test(l)) return s;return null}
+function parseDefects(T){
+  const lines=String(T).split("\n").map(x=>x.trim());
+  const out=[];let inBlock=false,blockSev=null;
+  const start=/(festgestellte\s+m[äa]ngel|m[äa]ngel\s*(liste|:)|^m[äa]ngel$|(geringe|erhebliche|gefährliche)\s+m[äa]ngel\s*:|hinweise?\s*(\(.*\))?\s*:|^hinweise?$|^bemerkungen?\s*:?)/i;
+  const stop=/(nächste|naechste|prüfingenieur|sachverständige|unterschrift|plakette|zugeteilt|gebühr|betrag|summe|rechnung|mwst|ust\.|datum|ort,|seite\s+\d|untersuchungsergebnis\s*:?\s*$)/i;
+  const none=/(keine|ohne)\s+(festgestellten?\s+)?m[äa]ngel|m[äa]ngelfrei/i;
+  for(const l of lines){
+    if(!l){continue}
+    if(start.test(l)){
+      inBlock=true;blockSev=/hinweis|bemerkung|empfehlung/i.test(l)?"Hinweis":sevOf(l);
+      const rest=l.replace(start,"").replace(/^[\s:–-]+/,"");
+      if(rest.length>6&&!none.test(rest)) out.push(mk(rest,blockSev));
+      continue;
+    }
+    if(!inBlock) {
+      // einzelne Zeilen mit Mängelcode am Ende, z. B. "1.1.11 Bremsleitung angerostet  GM"
+      if(/^\d{1,2}(\.\d{1,2}){1,3}\s+\S/.test(l)&&/\b(gm|em|gefm|vu)\s*$/i.test(l)) out.push(mk(l,null));
+      continue;
+    }
+    if(stop.test(l)){inBlock=false;continue}
+    if(none.test(l)||l.length<6||/^(nr\.?|code|mangel(beschreibung)?|beschreibung|bewertung|klasse)\b/i.test(l)) continue;
+    out.push(mk(l,blockSev));
+  }
+  function mk(l,bs){
+    const sev=(/\b(gm|em|gefm|vu)\s*$/i.test(l)?sevOf(l.match(/\b(gm|em|gefm|vu)\s*$/i)[0]):null)||bs||sevOf(l)||"gering";
+    const text=l.replace(/^\d{1,2}(\.\d{1,2}){1,3}\s*/,"").replace(/\s*\b(gm|em|gefm|vu)\s*$/i,"").replace(/\s*\((geringer|erheblicher|gefährlicher)\s+mangel\)\s*/i,"").replace(/^[-•*·]\s*/,"").replace(/\s{2,}/g," ").trim();
+    return {text,sev};
+  }
+  const seen=new Set();return out.filter(x=>x.text.length>3&&!seen.has(x.text.toLowerCase())&&seen.add(x.text.toLowerCase())).slice(0,20);
+}
+
 function parseDoc(text){
   const T=String(text).replace(/\r/g,"");
   const low=T.toLowerCase();
@@ -580,7 +618,15 @@ function parseDoc(text){
   const found=work.filter(([,re])=>re.test(low)).map(([n])=>n);
   let title=found.slice(0,5).join(", ");
   if(r.cat==="HU/AU"){
-    if(/ohne\s+(festgestellte\s+)?mängel|keine\s+mängel|mängelfrei/.test(low)) title+=" – ohne Mängel";
+    title=found.filter(n=>/untersuchung/i.test(n)).join(", ")||"Hauptuntersuchung";
+    r.defects=parseDefects(T);
+    const sevs=r.defects.map(x=>x.sev);
+    const real=sevs.filter(x=>x!=="Hinweis");
+    if(real.length){
+      title+=" – "+(real.includes("verkehrsunsicher")?"verkehrsunsicher":real.includes("gefährlich")?"gefährliche Mängel":real.includes("erheblich")?"erhebliche Mängel":"geringe Mängel");
+      if(real.some(x=>x==="erheblich"||x==="gefährlich")&&r.date) r.next.push({label:"HU-Nachprüfung",date:addMonths(r.date,1),km:"",guess:true});
+    }
+    else if(/ohne\s+(festgestellte\s+)?mängel|keine\s+mängel|mängelfrei/.test(low)) title+=" – ohne Mängel";
     else if(/gefährliche\s+mängel|verkehrsunsicher/.test(low)) title+=" – gefährliche Mängel";
     else if(/erhebliche\s+mängel/.test(low)) title+=" – erhebliche Mängel";
     else if(/geringe\s+mängel/.test(low)) title+=" – geringe Mängel";
@@ -616,6 +662,7 @@ const activeVehicles = () => akte.vehicles.filter(v=>!v.archived);
 function dues(v){
   const map={};
   for(const d of v.docs) for(const n of (d.next||[])){if(!n.date)continue;const c=map[n.label];if(!c||d.date>c.from) map[n.label]={label:n.label,date:n.date,km:n.km,from:d.date,src:`${d.cat} vom ${dfmt(d.date)}`}}
+  const nach=map["HU-Nachprüfung"];if(nach&&v.docs.some(d=>d.cat==="HU/AU"&&d.date>nach.from)) delete map["HU-Nachprüfung"];
   const list=Object.values(map).concat((v.manual||[]).map(m=>({...m,src:m.note?"geplant · "+m.note:"geplant",manual:true})));
   return list.sort((a,b)=>a.date.localeCompare(b.date));
 }
@@ -925,6 +972,8 @@ function reviewForm(ctx){
       <label for="d_km">km-Stand</label><input id="d_km" type="number" inputmode="numeric" min="0" value="${esc(p.km)}">${hint("km")}
       <label for="d_cost">Betrag (€)</label><input id="d_cost" type="number" inputmode="decimal" step="0.01" min="0" value="${esc(p.cost)}">${hint("cost")}
       ${(()=>{const vv=akte.vehicles.find(x=>x.id===vid);const od=(vv&&vv.damages||[]).filter(x=>isOpenDmg(x)||(ctx.doc&&x.repairDocId===ctx.doc.id));return od.length?`<label for="d_dmg">Repariert Schaden</label><select id="d_dmg"><option value="">– keiner –</option>${od.map(x=>`<option value="${x.id}" ${ctx.doc&&x.repairDocId===ctx.doc.id?"selected":""}>${esc(x.title)} (${dfmt(x.date)})</option>`).join("")}</select>`:""})()}
+      <div class="nextrows" id="defbox" ${p.cat==="HU/AU"||(p.defects&&p.defects.length)?"":"hidden"}><span class="label">Mängel und Hinweise aus dem Bericht</span><div id="defrows"></div><button class="btn ghost sm" type="button" data-act="defadd" style="align-self:flex-start">+ Mangel</button>
+      <p class="note">Angehakte Mängel werden als offener Schaden angelegt, damit du die Reparatur später verknüpfen kannst. Bei erheblichen Mängeln ist eine Nachprüfung innerhalb eines Monats nötig.</p></div>
       <div class="nextrows"><span class="label">Nächste Termine aus diesem Beleg</span><div id="nrows"></div><button class="btn ghost sm" type="button" data-act="nadd" style="align-self:flex-start">+ Termin</button>
       <p class="note">Bezeichnung · fällig am · oder bei km. Geschätzte Werte (z. B. HU + 24 Monate) bitte mit dem Beleg abgleichen.</p></div>
     </form>
@@ -934,6 +983,9 @@ function reviewForm(ctx){
   </div></div>`);
   if(res&&res.preview) $("#pv").appendChild(res.preview);
   (p.next||[]).forEach(n=>addNextRow(n));
+  (p.defects||[]).forEach(x=>addDefRow(x,!edit&&x.sev!=="Hinweis"));
+  if(p.cat==="HU/AU"&&!(p.defects||[]).length&&!edit) $("#defrows").innerHTML=`<p class="note" id="defnone">Keine Mängel erkannt. Falls doch welche im Bericht stehen: „+ Mangel“.</p>`;
+  $("#d_cat").addEventListener("change",()=>{if($("#d_cat").value==="HU/AU")$("#defbox").hidden=false});
 }
 function addNextRow(n={label:"",date:"",km:""}){
   const d=document.createElement("div");d.className="nextrow";
@@ -941,15 +993,23 @@ function addNextRow(n={label:"",date:"",km:""}){
   $("#nrows").appendChild(d);
   if(!$("#nlabels")){const dl=document.createElement("datalist");dl.id="nlabels";dl.innerHTML=["HU / AU","Inspektion","Ölwechsel","Zahnriemen + Wasserpumpe","Bremsflüssigkeit","Reifenwechsel","Klimaservice","Versicherung"].map(x=>`<option value="${x}">`).join("");document.body.appendChild(dl)}
 }
+const SEVS=["gering","erheblich","gefährlich","verkehrsunsicher","Hinweis"];
+function addDefRow(x={text:"",sev:"gering"},take=true){
+  const n=$("#defnone");if(n)n.remove();
+  const d=document.createElement("div");d.className="defrow";
+  d.innerHTML=`<label class="defchk" title="als Schaden übernehmen"><input type="checkbox" class="df_t" ${take?"checked":""}> Schaden</label><input aria-label="Mangel" class="df_x" value="${esc(x.text)}" placeholder="z. B. Bremsleitung hinten angerostet"><select aria-label="Bewertung" class="df_s">${SEVS.map(s=>`<option ${s===x.sev?"selected":""}>${s}</option>`).join("")}</select><button class="btn danger sm" type="button" data-act="nrm" aria-label="Mangel entfernen">×</button>`;
+  $("#defrows").appendChild(d);
+}
 function readReview(){
   const g=id=>$("#"+id).value.trim();
   const next=[...document.querySelectorAll("#nrows .nextrow")].map(r=>({label:r.querySelector(".n_l").value.trim(),date:r.querySelector(".n_d").value,km:r.querySelector(".n_k").value?+r.querySelector(".n_k").value:""})).filter(n=>n.label&&n.date);
-  return {dmg:$("#d_dmg")?$("#d_dmg").value:"",vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
+  const defects=[...document.querySelectorAll("#defrows .defrow")].map(r=>({text:r.querySelector(".df_x").value.trim(),sev:r.querySelector(".df_s").value,take:r.querySelector(".df_t").checked})).filter(x=>x.text);
+  return {defects,dmg:$("#d_dmg")?$("#d_dmg").value:"",vid:g("d_v"),cat:g("d_cat"),date:g("d_date"),title:g("d_title"),workshop:g("d_ws"),km:g("d_km")?+g("d_km"):"",cost:g("d_cost")!==""?+g("d_cost"):"",next};
 }
 async function saveReview(){
   const f=readReview();
   if(!f.date){toast("Bitte ein Datum eintragen.");return}
-  const fields={cat:f.cat,date:f.date,title:f.title,workshop:f.workshop,km:f.km,cost:f.cost,next:f.next};
+  const fields={cat:f.cat,date:f.date,title:f.title,workshop:f.workshop,km:f.km,cost:f.cost,next:f.next,defects:f.defects.map(({text,sev})=>({text,sev}))};
   if(reviewCtx.doc){
     const docId=reviewCtx.doc.id;let moved=false;
     await mutate(a=>{
@@ -958,7 +1018,7 @@ async function saveReview(){
       Object.assign(d,fields);
       const to=a.vehicles.find(x=>x.id===f.vid);
       if(to&&to!==from){from.docs=from.docs.filter(z=>z!==d);to.docs.push(d);moved=true}
-      linkDamage(a,f,docId);
+      linkDamage(a,f,docId);addDefectDamages(a,f,docId);
     });
     if(moved) toast("Hinweis: Die Datei bleibt im Ordner des ursprünglichen Fahrzeugs.");
   }else{
@@ -970,7 +1030,7 @@ async function saveReview(){
     await store.write(join(dir,name),file);
     await mutate(a=>{
       const x=a.vehicles.find(y=>y.id===f.vid);if(!x) throw new Error("Fahrzeug nicht gefunden.");
-      const nid=uid();x.docs.push({id:nid,...fields,file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);
+      const nid=uid();x.docs.push({id:nid,...fields,file:join(dir,name),original:item.name,added:todayISO()});linkDamage(a,f,nid);addDefectDamages(a,f,nid);
       if(f.km&&(!x.km||f.km>x.km)) x.km=f.km;
     });
     if(item.fromInbox){try{await store.remove(join("Eingang",item.name))}catch(e){toast("Datei im Eingang konnte nicht entfernt werden. Bitte manuell löschen.")}}
@@ -979,6 +1039,13 @@ async function saveReview(){
   await scanInbox();
   if(reviewCtx.doc){closeDrawer();render();toast("Gespeichert.")}
   else{toast("In Akte übernommen.");render();nextInQueue()}
+}
+function addDefectDamages(a,f,docId){
+  const v=a.vehicles.find(x=>x.id===f.vid);if(!v) return;v.damages=v.damages||[];
+  for(const d of f.defects.filter(x=>x.take)){
+    if(v.damages.some(z=>z.sourceDocId===docId&&z.title===d.text)) continue;
+    v.damages.push({id:uid(),title:d.text,where:"",date:f.date,km:f.km,desc:`Mangel aus ${f.cat==="HU/AU"?"HU-Bericht":"Bericht"} (${d.sev})${f.workshop?", "+f.workshop:""}.`,status:"offen",sev:d.sev,sourceDocId:docId,photos:[],added:todayISO()});
+  }
 }
 function linkDamage(a,f,docId){
   for(const x of a.vehicles) for(const dm of (x.damages||[])){
@@ -995,6 +1062,7 @@ async function viewDoc(d){
   openDrawer(`${dhead(`${esc(d.cat)} · ${dfmt(d.date)}`,d.title||d.cat)}
     <div class="facts"><span>${esc(d.workshop)}</span>${d.km?`<span>km <b>${kmf(d.km)}</b></span>`:""}${d.cost!==""&&d.cost!=null?`<span>Betrag <b>${eur(d.cost)}</b></span>`:""}</div>
     ${(()=>{const dm=akte.vehicles.flatMap(x=>x.damages||[]).find(x=>x.repairDocId===d.id);return dm?`<div class="infobox">Reparatur zum Schaden <b>${esc(dm.title)}</b> vom ${dfmt(dm.date)}</div>`:""})()}
+    ${(d.defects||[]).length?`<div class="panel"><h2>Mängel und Hinweise <span>${d.defects.length}</span></h2>${d.defects.map(x=>`<div class="setrow"><span>${esc(x.text)}</span><span class="pill ${x.sev==="Hinweis"?"ok":x.sev==="gering"?"warn":"crit"}">${esc(x.sev)}</span></div>`).join("")}</div>`:""}
     <div class="row-actions" id="vacts"><button class="btn ghost sm" type="button" data-act="dedit" data-id="${d.id}">Bearbeiten</button></div>
     <div class="viewer" id="vw"><div class="spinner">Beleg wird geladen …</div></div>
     <p class="file">${esc(d.file)}</p>`);
@@ -1091,7 +1159,8 @@ document.addEventListener("click",async e=>{
     case "qmanual": reviewForm(reviewCtx);return;
     case "dsave": b.disabled=true;try{await saveReview()}finally{b.disabled=false}return;
     case "nadd": addNextRow();return;
-    case "nrm": b.closest(".nextrow").remove();return;
+    case "defadd": addDefRow();return;
+    case "nrm": b.closest(".nextrow,.defrow").remove();return;
     case "open": {const d=findDoc(b.dataset.id);if(d) viewDoc(d);return}
     case "dedit": {const d=findDoc(b.dataset.id);if(d) editDoc(d);return}
     case "ddel": if(b.dataset.armed!=="1"){b.dataset.armed="1";b.textContent="Wirklich löschen?";return} return deleteDoc(reviewCtx.doc);
