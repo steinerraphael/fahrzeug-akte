@@ -167,6 +167,25 @@ td.num,th.num{text-align:right}
 .vthumb{width:100%;height:84px;object-fit:cover;border-radius:10px;display:block}
 .sbphoto{width:100%;max-height:340px;object-fit:cover;border-radius:14px;display:block}
 @media(max-width:600px){.headmain{flex-direction:column;gap:12px}.vphoto{width:100%;height:190px}.side .vthumb{display:none}}
+.sbpages{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+.sbpage{display:flex;flex-direction:column;gap:6px;align-items:center;background:var(--surface-2);border:1px solid var(--line-2,var(--line));border-radius:12px;padding:8px;font-size:12px;color:var(--muted)}
+.sbpage img,.sbprev canvas{width:100%;height:150px;object-fit:contain;display:block;border-radius:8px;background:#fff}
+.sbpage.prep .acts{justify-content:center}
+.sbchoice .sbopt{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:14px;border:1px solid var(--line);border-radius:14px}
+.sbchoice .sbopt.main{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.sbchoice .sbopt>div{flex:1 1 260px;min-width:0}
+.sbent{display:grid;grid-template-columns:180px minmax(0,1fr);gap:14px;padding:12px 0;border-top:1px solid var(--line-2,var(--line));align-items:start}
+.sbent:first-of-type{border-top:0}
+.sbcropbox{min-height:60px;border-radius:10px;overflow:hidden;background:var(--surface-2);display:grid;place-items:center}
+.sbcrop{max-width:100%;height:auto;display:block}
+.sbrow{display:grid;grid-template-columns:minmax(0,420px) minmax(0,1fr);gap:16px;padding:14px 0;border-top:1px solid var(--line);align-items:start}
+.sbform{grid-template-columns:100px minmax(0,1fr)}
+.sbkinds{display:flex;flex-wrap:wrap;gap:6px}
+.chipchk{display:inline-flex}.chipchk input{position:absolute;opacity:0;pointer-events:none}
+.chipchk span{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12.5px;cursor:pointer;background:var(--surface)}
+.chipchk input:checked+span{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.chipchk input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:700px){.sbrow,.sbent{grid-template-columns:1fr}}
 .tlbtn{background:none;border:0;padding:0;color:var(--accent,#1d4ed8);text-decoration:underline;cursor:pointer;font:inherit}
 .nextrows{display:flex;flex-direction:column;gap:6px;grid-column:1/-1}
 .nextrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.9fr) auto;gap:6px}
@@ -772,6 +791,198 @@ function aiBox(ctx){
       <div class="row-actions"><button class="btn sm" type="button" data-act="aikeysave">Speichern</button>${aiKey()?`<button class="btn ghost sm" type="button" data-act="aikeydel">Schlüssel entfernen</button>`:""}</div></div></details></div>`;
 }
 
+
+/* ===================== Digitales Serviceheft ===================== */
+const SB_KINDS=["Inspektion","Ölwechsel","Zahnriemen","Bremsflüssigkeit","Luftfilter","Innenraumfilter","Kraftstofffilter","Zündkerzen","Getriebeöl","Sonstiges"];
+const SB_KW={Inspektion:/inspektion|service|wartung|durchsicht/i,"Ölwechsel":/öl|oel|motoröl|ölfilter/i,Zahnriemen:/zahnriemen/i,"Bremsflüssigkeit":/bremsfl/i,Luftfilter:/luftfilter/i,Innenraumfilter:/innenraum|pollen|staubfilter/i,Kraftstofffilter:/kraftstoff|diesel ?filter/i,"Zündkerzen":/zündkerz|zuendkerz/i,"Getriebeöl":/getriebe|atf|dsg/i};
+const sbOf=v=>v.serviceBook||{pages:[],entries:[]};
+const sbImg={};
+function sbBitmap(path){if(!sbImg[path]) sbImg[path]=store.getFile(path).then(f=>createImageBitmap(f)).catch(e=>{delete sbImg[path];throw e});return sbImg[path]}
+function sbCropCanvas(src,box,maxW){
+  const W=src.width,H=src.height;const b=box&&box.w>0.02&&box.h>0.02?box:{x:0,y:0,w:1,h:1};
+  const pad=0.015;const x=Math.max(0,(b.x-pad)*W),y=Math.max(0,(b.y-pad)*H),w=Math.min(W-x,(b.w+2*pad)*W),h=Math.min(H-y,(b.h+2*pad)*H);
+  const k=Math.min(1,(maxW||520)/w);const c=document.createElement("canvas");c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));
+  c.getContext("2d").drawImage(src,x,y,w,h,0,0,c.width,c.height);c.className="sbcrop";return c;
+}
+async function sbFillCrops(root){
+  for(const el of (root||document).querySelectorAll("[data-crop]")){
+    const [path,bx]=el.dataset.crop.split("|");const b=bx?bx.split(",").map(Number):null;el.removeAttribute("data-crop");
+    try{const bm=await sbBitmap(path);el.innerHTML="";el.appendChild(sbCropCanvas(bm,b?{x:b[0],y:b[1],w:b[2],h:b[3]}:null,el.dataset.w?+el.dataset.w:520))}catch(e){el.innerHTML=`<span class="note">Seite nicht gefunden</span>`}
+  }
+}
+const boxStr=b=>b?[b.x,b.y,b.w,b.h].map(n=>(+n).toFixed(4)).join(","):"";
+function serviceheft(v){
+  const sb=sbOf(v);const ents=[...sb.entries].sort((a,b)=>(b.date||"").localeCompare(a.date||""));
+  const pageNo=id=>sb.pages.findIndex(p=>p.id===id)+1;setTimeout(()=>sbFillCrops(),0);
+  return `<div class="panel"><h2>Digitales Serviceheft <span>${sb.pages.length} Seiten · ${sb.entries.length} Einträge</span></h2>
+    <p class="note">Fotografiere das Serviceheft Seite für Seite. Die Einträge (Datum, km, Arbeiten, Werkstatt) werden ausgelesen, du prüfst sie und übernimmst sie in die Historie. Später einfach nur die neue Seite nachscannen, bereits übernommene Stempel werden erkannt.</p>
+    <div class="row-actions"><button class="btn" type="button" data-act="sbscan">${ICON.cam}Seiten fotografieren</button><button class="btn ghost" type="button" data-act="sbfiles">Fotos/Scans wählen</button>${sb.pages.length?`<button class="btn ghost" type="button" data-act="sbpdf">Als PDF</button>`:""}</div></div>
+  ${sb.pages.length?`<div class="panel"><h2>Seiten</h2><div class="sbpages">${sb.pages.map((p,i)=>`<button class="sbpage" type="button" data-act="sbpage" data-id="${p.id}"><img src="${p.thumb}" alt="Seite ${i+1}"><span>Seite ${i+1}</span></button>`).join("")}</div></div>`:""}
+  ${ents.length?`<div class="panel"><h2>Einträge im Serviceheft</h2>${ents.map(e=>{const d=e.docId&&v.docs.find(z=>z.id===e.docId);const pg=sb.pages.find(p=>p.id===e.pageId);
+    return `<div class="sbent"><div class="sbcropbox" ${pg?`data-crop="${esc(pg.file)}|${boxStr(e.box)}" data-w="360"`:""}><span class="spinner"></span></div>
+      <div style="min-width:0"><div class="due-t">${e.date?dfmt(e.date):"ohne Datum"}${e.km?` · ${kmf(e.km)}`:""}</div><div>${(e.kinds||[]).map(k=>`<span class="cat">${esc(k)}</span>`).join("")}</div>
+      <div class="due-d">${esc(e.workshop||"")}${e.note?` · ${esc(e.note)}`:""} · Seite ${pageNo(e.pageId)}</div>
+      ${d?`<div class="row-actions" style="margin-top:6px"><button class="btn ghost sm" type="button" data-act="open" data-id="${d.id}">${d.source==="serviceheft"?"Eintrag öffnen":"Verknüpfte Rechnung"}</button></div>`:""}</div></div>`}).join("")}</div>`:""}`;
+}
+/* ---- Import ---- */
+let sbJob=null;
+function sbPick(capture){const i=document.createElement("input");i.type="file";i.accept="image/*,.heic,.heif,application/pdf";i.multiple=true;if(capture) i.capture="environment";i.hidden=true;document.body.appendChild(i);
+  i.onchange=async()=>{const fs=[...i.files];i.remove();if(fs.length) sbPrepare(fs)};i.click()}
+async function sbPrepare(files){
+  const v=cur();sbJob={vid:v.id,pages:[]};
+  openDrawer(`${dhead("Serviceheft einlesen",v.name)}<div class="spinner">Seiten werden vorbereitet …</div>`,false);
+  for(const f of files){
+    try{
+      if(/pdf/i.test(f.type)||/\.pdf$/i.test(f.name)){await initPdf();const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
+        for(let i=1;i<=Math.min(pdf.numPages,40);i++){const c=await renderPdfPage(pdf,i,2);sbJob.pages.push({id:uid(),src:c,rot:0})}}
+      else{const p=await prepImage(f);sbJob.pages.push({id:uid(),src:await createImageBitmap(p),rot:0})}
+    }catch(e){toast(`${f.name}: ${e.message}`)}
+  }
+  sbChoose();
+}
+function sbRotated(pg,maxSide){
+  const s=pg.src;const r=((pg.rot%360)+360)%360;const k=Math.min(1,(maxSide||2400)/Math.max(s.width,s.height));const w=s.width*k,h=s.height*k;
+  const c=document.createElement("canvas");const sw=r%180?h:w,sh=r%180?w:h;c.width=Math.round(sw);c.height=Math.round(sh);const g=c.getContext("2d");
+  g.translate(c.width/2,c.height/2);g.rotate(r*Math.PI/180);g.drawImage(s,-w/2,-h/2,w,h);return c;
+}
+function sbChoose(){
+  const v=V(sbJob.vid);const n=sbJob.pages.length;
+  const est=(()=>{const p=AI_PRICES[aiModel()];return p?`ca. ${Math.max(0.1,n*(3000*p[0]+1500*p[1])/1e4).toFixed(1).replace(".",",")} US-Cent für ${n} Seite${n>1?"n":""}`:"Kosten je nach Modell"})();
+  openDrawer(`${dhead("Serviceheft einlesen",v.name)}
+    ${n?`<p>${n} Seite${n>1?"n":""}. Bei Bedarf drehen, damit der Text aufrecht steht.</p>
+    <div class="sbpages">${sbJob.pages.map((p,i)=>`<div class="sbpage prep"><div class="sbprev" id="sbp_${p.id}"></div><span>Seite ${i+1}</span><span class="acts"><button class="btn ghost sm" type="button" data-act="sbrot" data-id="${p.id}" data-d="-90" aria-label="Links drehen">⟲</button><button class="btn ghost sm" type="button" data-act="sbrot" data-id="${p.id}" data-d="90" aria-label="Rechts drehen">⟳</button><button class="btn danger sm" type="button" data-act="sbrm" data-id="${p.id}" aria-label="Entfernen">×</button></span></div>`).join("")}</div>
+    <div class="panel sbchoice"><h2>Wie sollen die Seiten ausgelesen werden?</h2>
+      <div class="sbopt main"><div><b>Mit KI auslesen</b> <span class="pill ok">empfohlen</span><br><small class="note">Erkennt Stempel und Handschrift deutlich besser. Die Seiten werden dafür an OpenAI gesendet. ${esc(est)}, über deinen OpenAI-Schlüssel.</small></div>
+        ${aiKey()?`<button class="btn" type="button" data-act="sbgo" data-m="ai">Mit KI fortfahren</button>`:`<div class="form" style="grid-template-columns:1fr"><input id="ai_key" type="password" placeholder="OpenAI-Schlüssel sk-…" autocomplete="off"><input id="ai_model" type="hidden" value="${esc(aiModel())}"><button class="btn" type="button" data-act="sbkey">Schlüssel speichern und mit KI fortfahren</button></div>`}</div>
+      <div class="sbopt"><div><b>Normale Texterkennung</b><br><small class="note">Läuft nur auf diesem Gerät, nichts verlässt es. Bei Stempeln und Handschrift ungenauer, du korrigierst in der Prüfliste.</small></div><button class="btn ghost" type="button" data-act="sbgo" data-m="local">Normale Texterkennung</button></div>
+    </div>`:`<p class="note">Keine Seiten.</p>`}`,false);
+  for(const p of sbJob.pages){const el=$("#sbp_"+p.id);if(el) el.appendChild(sbRotated(p,360))}
+}
+async function aiReadServicePage(canvas){
+  const key=aiKey();const url=canvas.toDataURL("image/jpeg",.85);
+  const schema={type:"object",additionalProperties:false,required:["entries"],properties:{entries:{type:"array",items:{type:"object",additionalProperties:false,required:["date","km","kinds","workshop","note","box"],properties:{
+    date:{type:"string",description:"YYYY-MM-DD oder leer"},km:{type:["number","null"]},kinds:{type:"array",items:{type:"string",enum:SB_KINDS}},workshop:{type:"string",description:"Werkstatt laut Stempel"},note:{type:"string",description:"weitere Arbeiten/Hinweise, kurz"},
+    box:{type:"object",additionalProperties:false,required:["x","y","w","h"],properties:{x:{type:"number"},y:{type:"number"},w:{type:"number"},h:{type:"number"}},description:"Bereich dieses Eintrags auf der Seite, relativ 0..1 (x,y = links oben)"}}}}}};
+  const body={model:aiModel(),input:[{role:"user",content:[{type:"input_text",text:`Das ist eine Seite eines deutschen Fahrzeug-Serviceheftes (z. B. VW Serviceplan, Inspektionsnachweis). Liste jeden ausgefüllten Eintrag bzw. jedes Stempelfeld einzeln auf: Datum, km-Stand, durchgeführte Arbeiten (kinds), Werkstatt aus dem Stempel, kurze Notiz. Leere Vordruckfelder weglassen. Datum als YYYY-MM-DD. Heute ist ${todayISO()}.`},{type:"input_image",image_url:url,detail:"high"}]}],
+    text:{format:{type:"json_schema",name:"serviceheft",strict:true,schema}}};
+  if(/^gpt-5/.test(aiModel())) body.reasoning={effort:"minimal"};
+  const r=await withTimeout(fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(body)}),150000,"OpenAI hat nicht geantwortet.");
+  const j=await r.json().catch(()=>({}));if(!r.ok) throw new Error(r.status===401?"OpenAI-Schlüssel ungültig.":r.status===429?"OpenAI: Limit erreicht oder kein Guthaben.":"OpenAI: "+((j.error&&j.error.message)||r.status));
+  const out=(j.output||[]).flatMap(o=>o.content||[]).find(c=>c.type==="output_text");if(!out) throw new Error("OpenAI hat keine Daten geliefert.");
+  return {entries:JSON.parse(out.text).entries||[],usage:j.usage};
+}
+async function localReadServicePage(canvas){
+  if(!window.Tesseract) throw new Error("Texterkennung nicht geladen.");
+  if(!ocrWorker) ocrWorker=await Tesseract.createWorker("deu",1);
+  let src=canvas;try{src=await ocrPrep(canvas)}catch(e){}
+  const {data}=await withTimeout(ocrWorker.recognize(src,{},{text:true,blocks:true}),180000,"Texterkennung hat nicht geantwortet.");
+  const lines=[];for(const b of (data.blocks||[])) for(const p of (b.paragraphs||[])) for(const l of (p.lines||[])) lines.push({t:l.text.trim(),b:l.bbox});
+  if(!lines.length) (data.text||"").split("\n").forEach(t=>lines.push({t,b:null}));
+  return {entries:sbParseLines(lines,canvas.width,canvas.height)};
+}
+function sbParseLines(lines,W,H){
+  const out=[];let cur=null;const dre=/(\d{1,2})\s?[.,]\s?(\d{1,2})\s?[.,]\s?(\d{4}|\d{2})(?!\d)/;
+  const L=lines.filter(l=>l.t);const yc=l=>l.b?(l.b.y0+l.b.y1)/2:null;
+  for(const l of L){const m=l.t.match(dre);const iso=m&&isoDate(m[1],m[2],m[3]);if(iso&&iso<=todayISO()){l.anchor=true;out.push({date:iso,lines:[l],y:yc(l)})}}
+  if(out.length&&out.every(e=>e.y!=null)){
+    const gap=out.length>1?Math.min(...out.slice(1).map((e,i)=>Math.abs(e.y-out[i].y)))*0.75:H*0.2;
+    for(const l of L){if(l.anchor||yc(l)==null) continue;let best=null,bd=1e9;for(const e of out){const dd=Math.abs(yc(l)-e.y);if(dd<bd){bd=dd;best=e}}if(best&&bd<=gap) best.lines.push(l)}
+    out.forEach(e=>e.lines.sort((a,b)=>yc(a)-yc(b)));
+  }else{out.length=0;for(const l of L){if(l.anchor){cur={date:l.t.match(dre)&&isoDate(...l.t.match(dre).slice(1,4)),lines:[l]};out.push(cur)}else if(cur) cur.lines.push(l)}}
+  return out.map(e=>{const T=e.lines.map(x=>x.t).join("\n");
+    const km=(T.match(/km[^\d\n]{0,14}(\d{1,3}(?:[. ]\d{3})+|\d{4,6})(?![.,]\d{2}[.,])/i)||T.match(/(\d{1,3}(?:[. ]\d{3})+|\d{4,6})[ \t]*km/i)||[])[1];
+    const kinds=Object.entries(SB_KW).filter(([,re])=>re.test(T)).map(([k])=>k);
+    const ws=(e.lines.find(x=>/gmbh|autohaus|werkstatt|\bkg\b|service|kfz/i.test(x.t))||{}).t||"";
+    const bs=e.lines.map(x=>x.b).filter(Boolean);let box=null;
+    if(bs.length&&W){const x0=Math.min(...bs.map(b=>b.x0)),y0=Math.min(...bs.map(b=>b.y0)),x1=Math.max(...bs.map(b=>b.x1)),y1=Math.max(...bs.map(b=>b.y1));box={x:x0/W,y:Math.max(0,y0/H-0.03),w:(x1-x0)/W,h:(y1-y0)/H+0.05}}
+    return {date:e.date,km:km?num(km):null,kinds:kinds.length?kinds:["Inspektion"],workshop:ws.slice(0,60),note:"",box};
+  });
+}
+async function sbRun(mode){
+  const job=sbJob;const v=V(job.vid);const n=job.pages.length;
+  openDrawer(`${dhead("Serviceheft wird ausgelesen",v.name)}<div class="spinner" id="sbst">Starte …</div><div class="prog"><div id="pg"></div></div>
+    <p class="note">${mode==="ai"?"Die Seiten gehen einzeln an OpenAI.":"Die Texterkennung läuft auf diesem Gerät."} Seiten werden in deinem Speicher im Ordner „Serviceheft“ abgelegt.</p>`,true);
+  const dir=join(vFolder(v),"Serviceheft");await store.ensureDir(dir);
+  const sb=sbOf(v);let usage={input_tokens:0,output_tokens:0};job.found=[];job.saved=[];
+  for(let i=0;i<n;i++){
+    const pg=job.pages[i];const st=$("#sbst");if(st) st.textContent=`Seite ${i+1} von ${n} …`;const bar=$("#pg");if(bar) bar.style.width=Math.round(i/n*100)+"%";
+    const c=sbRotated(pg,2400);const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",.85));
+    const name=await uniqueName(dir,`Seite-${String(sb.pages.length+i+1).padStart(2,"0")}.jpg`);const path=join(dir,name);
+    await store.write(path,blob);sbImg[path]=createImageBitmap(blob);
+    const tc=sbRotated(pg,360);const thumb=tc.toDataURL("image/jpeg",.7);
+    job.saved.push({id:pg.id,file:path,thumb,added:todayISO(),w:c.width,h:c.height});
+    try{const r=mode==="ai"?await aiReadServicePage(c):await localReadServicePage(c);
+      if(r.usage){usage.input_tokens+=r.usage.input_tokens||0;usage.output_tokens+=r.usage.output_tokens||0}
+      for(const e of r.entries) job.found.push({...e,id:uid(),pageId:pg.id,pagePath:path});
+    }catch(e){toast(`Seite ${i+1}: ${e.message}`);if(/Schlüssel|Limit/.test(e.message)) break}
+  }
+  job.cost=mode==="ai"?aiCost(usage):"";job.mode=mode;
+  sbReview();
+}
+function sbMatch(v,e){
+  if(!e.date) return null;const t=new Date(e.date).getTime();
+  const c=v.docs.filter(d=>d.source!=="serviceheft"&&d.date&&["Inspektion","Wartung","Reparatur","HU/AU","Reifen"].includes(d.cat)).map(d=>({d,dt:Math.abs(new Date(d.date).getTime()-t)/864e5,dk:e.km&&d.km?Math.abs(+d.km-e.km):null}))
+    .filter(x=>x.dt<=14||(x.dk!=null&&x.dk<=300&&x.dt<=60)).sort((a,b)=>a.dt-b.dt);
+  return c[0]?c[0].d:null;
+}
+function sbKnown(v,e){return !!e.date&&sbOf(v).entries.some(x=>x.date===e.date)}
+function sbReview(){
+  const job=sbJob;const v=V(job.vid);const pageNo=id=>job.pages.findIndex(p=>p.id===id)+1;
+  const cands=d=>v.docs.filter(x=>x.source!=="serviceheft").sort((a,b)=>b.date.localeCompare(a.date));
+  openDrawer(`${dhead("Prüfliste Serviceheft",v.name)}
+    ${job.found.length&&job.found.every(e=>sbKnown(v,e))?`<div class="infobox">Alle Einträge dieser Seite(n) sind schon übernommen. Vermutlich wurde die Seite schon gescannt, dann „Verwerfen“.</div>`:""}
+    <p>${job.found.length} Einträge erkannt${job.cost?` · Kosten dieses Abrufs: ${esc(job.cost)}`:""}. Bitte prüfen und korrigieren. Nur angehakte Einträge werden übernommen.</p>
+    <div id="sbrows">${job.found.map(e=>{const known=sbKnown(v,e);const m=sbMatch(v,e);
+      return `<div class="sbrow" data-id="${e.id}"><div class="sbcropbox" id="sbc_${e.id}"></div>
+      <div class="form sbform">
+        <label>Übernehmen</label><span><label class="plon"><input type="checkbox" class="sb_take" ${known?"":"checked"}> ${known?`<span class="note">schon im Serviceheft übernommen</span>`:`Seite ${pageNo(e.pageId)}`}</label></span>
+        <label>Datum</label><input type="date" class="sb_date" value="${esc(e.date||"")}">
+        <label>km-Stand</label><input type="number" inputmode="numeric" class="sb_km" value="${esc(e.km??"")}">
+        <label>Arbeiten</label><span class="sbkinds">${SB_KINDS.map(k=>`<label class="chipchk"><input type="checkbox" value="${k}" ${(e.kinds||[]).includes(k)?"checked":""}><span>${k}</span></label>`).join("")}</span>
+        <label>Werkstatt</label><input class="sb_ws" value="${esc(e.workshop||"")}">
+        <label>Notiz</label><input class="sb_note" value="${esc(e.note||"")}">
+        <label>Rechnung</label><select class="sb_link"><option value="">Neu in Historie anlegen</option>${cands().map(d=>`<option value="${d.id}" ${m&&m.id===d.id?"selected":""}>Mit „${esc((d.title||d.cat).slice(0,40))}“ vom ${dfmt(d.date)} verknüpfen</option>`).join("")}</select>
+      </div></div>`}).join("")||`<p class="note">Keine Einträge erkannt. Die Seiten werden trotzdem gespeichert. Einträge kannst du später über „+ Eintrag ohne Beleg“ ergänzen.</p>`}</div>
+    <div class="row-actions"><button class="btn" type="button" data-act="sbsave">Übernehmen</button><button class="btn ghost" type="button" data-act="sbpagesonly">Nur Seiten speichern</button><button class="btn danger" type="button" data-act="sbdiscard">Verwerfen</button></div>
+    <p class="note">„Verknüpfen“ legt keinen doppelten Eintrag an, sondern hängt den Stempel an die vorhandene Rechnung.</p>`,false);
+  for(const e of job.found){const el=$("#sbc_"+e.id);const pg=job.pages.find(p=>p.id===e.pageId);if(el&&pg) el.appendChild(sbCropCanvas(sbRotated(pg,1600),e.box,420))}
+}
+async function sbSave(onlyPages){
+  const job=sbJob;const vid=job.vid;
+  const rows=onlyPages?[]:[...document.querySelectorAll("#sbrows .sbrow")].map(r=>{const e=job.found.find(x=>x.id===r.dataset.id);return {...e,take:r.querySelector(".sb_take").checked,date:r.querySelector(".sb_date").value,km:r.querySelector(".sb_km").value?+r.querySelector(".sb_km").value:null,
+    kinds:[...r.querySelectorAll(".sbkinds input:checked")].map(x=>x.value),workshop:r.querySelector(".sb_ws").value.trim(),note:r.querySelector(".sb_note").value.trim(),link:r.querySelector(".sb_link").value}}).filter(x=>x.take);
+  if(rows.some(x=>!x.date)){toast("Bitte bei jedem angehakten Eintrag ein Datum eintragen.");return}
+  let created=0,linked=0;
+  await mutate(a=>{const v=a.vehicles.find(z=>z.id===vid);v.serviceBook=v.serviceBook||{pages:[],entries:[]};const sb=v.serviceBook;
+    for(const p of job.saved) if(!sb.pages.some(x=>x.id===p.id)) sb.pages.push(p);
+    for(const e of rows){const entry={id:e.id,pageId:e.pageId,date:e.date,km:e.km,kinds:e.kinds,workshop:e.workshop,note:e.note,box:e.box||null,added:todayISO()};
+      if(e.link){const d=v.docs.find(z=>z.id===e.link);if(d){d.stamp={entryId:e.id,pageId:e.pageId,file:e.pagePath,box:e.box||null};entry.docId=d.id;linked++}}
+      if(!entry.docId){const id=uid();const kinds=e.kinds.length?e.kinds:["Inspektion"];
+        v.docs.push({id,cat:kinds.includes("Inspektion")?"Inspektion":(kinds.length===1&&kinds[0]==="Sonstiges"?"Sonstiges":"Wartung"),date:e.date,km:e.km||"",cost:"",title:kinds.filter(k=>k!=="Sonstiges").join(", ")||"Serviceheft-Eintrag",
+          workshop:e.workshop,note:(e.note?e.note+"\n":"")+"Aus dem Serviceheft übernommen.",next:[],defects:[],file:e.pagePath,source:"serviceheft",stamp:{entryId:e.id,pageId:e.pageId,file:e.pagePath,box:e.box||null},added:todayISO()});
+        entry.docId=id;created++}
+      sb.entries.push(entry);if(e.km&&(!v.km||e.km>v.km)) v.km=e.km;
+    }});
+  sbJob=null;closeDrawer();ui.tab="serviceheft";render();toast(`Serviceheft: ${created} neu in der Historie, ${linked} mit Rechnungen verknüpft.`);
+  sbWritePdf(vid).catch(()=>{});
+}
+/* ---- PDF aus allen Seiten (ohne Bibliothek) ---- */
+async function sbPdfBlob(v){
+  const enc=new TextEncoder();const parts=[];let len=0;const offs=[];const push=x=>{const b=typeof x==="string"?enc.encode(x):x;parts.push(b);len+=b.length};
+  const pages=sbOf(v).pages;const imgs=[];for(const p of pages){const f=await store.getFile(p.file);const bm=await createImageBitmap(f);imgs.push({bytes:new Uint8Array(await f.arrayBuffer()),w:bm.width,h:bm.height})}
+  const N=imgs.length;const obj=n=>{offs[n]=len;push(`${n} 0 obj\n`)};
+  push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  obj(1);push("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+  obj(2);push(`<< /Type /Pages /Count ${N} /Kids [${imgs.map((_,i)=>`${3+i*3} 0 R`).join(" ")}] >>\nendobj\n`);
+  imgs.forEach((im,i)=>{const pw=595,ph=Math.round(595*im.h/im.w);const P=3+i*3,C=P+1,I=P+2;const cs=`q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;
+    obj(P);push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${I} 0 R >> >> /Contents ${C} 0 R >>\nendobj\n`);
+    obj(C);push(`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream\nendobj\n`);
+    obj(I);push(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>\nstream\n`);push(im.bytes);push("\nendstream\nendobj\n")});
+  const total=3+N*3;const xref=len;let x=`xref\n0 ${total}\n0000000000 65535 f \n`;for(let n=1;n<total;n++) x+=String(offs[n]).padStart(10,"0")+" 00000 n \n";
+  push(x+`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts,{type:"application/pdf"});
+}
+async function sbWritePdf(vid){const v=V(vid);if(!sbOf(v).pages.length) return;const b=await sbPdfBlob(v);await store.write(join(join(vFolder(v),"Serviceheft"),"Serviceheft.pdf"),b);return b}
 /* ===================== Fahrzeugfoto ===================== */
 async function setVehiclePhoto(vid,f){
   const file=await prepImage(f);let src;try{src=await createImageBitmap(file)}catch(e){const im=new Image();im.src=URL.createObjectURL(file);await im.decode();src=im}
@@ -1318,7 +1529,7 @@ function allView(){
 
 function vehicleView(v){
   const openD=(v.damages||[]).filter(isOpenDmg).length;
-  const tabs=[["uebersicht","Übersicht"],["termine","Termine"],["belege","Belege"],["schaeden",`Schäden${openD?` (${openD} offen)`:""}`],["steckbrief","Steckbrief"],["verkauf","Verkaufsmappe"]];
+  const tabs=[["uebersicht","Übersicht"],["termine","Termine"],["belege","Belege"],["serviceheft","Serviceheft"],["schaeden",`Schäden${openD?` (${openD} offen)`:""}`],["steckbrief","Steckbrief"],["verkauf","Verkaufsmappe"]];
   let h=`${inboxBanner()}
   <div class="head"><div class="headmain">${v.photoThumb?`<button class="vphoto" type="button" data-act="vphotoview" title="Fahrzeugfoto"><img src="${v.photoThumb}" alt="Foto ${esc(v.name)}"></button>`:`<button class="vphoto empty" type="button" data-act="vphoto" title="Fahrzeugfoto hinzufügen">${ICON.cam}<span>Foto</span></button>`}<div style="display:flex;flex-direction:column;gap:8px;min-width:0">${plate(v.plate,"lg")}<h1>${esc(v.name)}</h1>${v.archived?`<span class="archtag">archiviert / verkauft</span>`:""}
     <div class="facts"><span>EZ <b>${mfmt(v.ez)}</b></span><span>Im Besitz seit <b>${mfmt(v.since)}</b></span><span>Kilometerstand <b>${kmf(v.km)}</b></span>${v.fin?`<span>FIN <b style="font-family:var(--f-mono);font-size:12px">${esc(v.fin)}</b></span>`:""}</div>
@@ -1328,6 +1539,7 @@ function vehicleView(v){
   if(ui.tab==="uebersicht") h+=overview(v);
   if(ui.tab==="termine") h+=termine(v);
   if(ui.tab==="belege") h+=belege(v);
+  if(ui.tab==="serviceheft") h+=serviceheft(v);
   if(ui.tab==="schaeden") h+=schaeden(v);
   if(ui.tab==="steckbrief") h+=steckbrief(v);
   if(ui.tab==="verkauf") h+=verkauf(v);
@@ -1657,13 +1869,15 @@ function renderDmgRows(ctx,vid){
     :`<p class="note">Keine offenen Schäden bei diesem Fahrzeug. HU-Mängel werden beim Einlesen des Berichts als Schaden angelegt. Für einen älteren Bericht: Bericht öffnen → Bearbeiten → „Mängel neu auslesen“.</p>`;
 }
 async function deleteDoc(d){
-  if(d.file) try{const n=d.file.split("/").pop();await store.ensureDir("_Papierkorb");await store.copy(d.file,join("_Papierkorb",await uniqueName("_Papierkorb",n)));await store.remove(d.file)}catch(e){}
-  await mutate(a=>{for(const x of a.vehicles) x.docs=x.docs.filter(z=>z.id!==d.id)});
+  if(d.file&&d.source!=="serviceheft") try{const n=d.file.split("/").pop();await store.ensureDir("_Papierkorb");await store.copy(d.file,join("_Papierkorb",await uniqueName("_Papierkorb",n)));await store.remove(d.file)}catch(e){}
+  await mutate(a=>{for(const x of a.vehicles){x.docs=x.docs.filter(z=>z.id!==d.id);if(x.serviceBook) x.serviceBook.entries=x.serviceBook.entries.filter(e=>e.docId!==d.id||(d.source!=="serviceheft"&&(delete e.docId,true)))}});
   closeDrawer();render();toast("Beleg gelöscht. Die Datei liegt im Ordner _Papierkorb.");
 }
 async function viewDoc(d){
+  setTimeout(()=>sbFillCrops($("#ov")),0);
   openDrawer(`${dhead(`${esc(d.cat)} · ${dfmt(d.date)}`,d.title||d.cat)}
     <div class="facts"><span>${esc(d.workshop)}</span>${d.km?`<span>km <b>${kmf(d.km)}</b></span>`:""}${d.cost!==""&&d.cost!=null?`<span>Betrag <b>${eur(d.cost)}</b></span>`:""}</div>
+    ${d.stamp&&d.stamp.file?`<div class="panel"><h2>Stempel im Serviceheft</h2><div class="sbcropbox" data-crop="${esc(d.stamp.file)}|${boxStr(d.stamp.box)}"><span class="spinner"></span></div></div>`:""}
     ${(()=>{const dm=akte.vehicles.flatMap(x=>x.damages||[]).find(x=>x.repairDocId===d.id);return dm?`<div class="infobox">Reparatur zum Schaden <b>${esc(dm.title)}</b> vom ${dfmt(dm.date)}</div>`:""})()}
     ${(d.defects||[]).length?`<div class="panel"><h2>Mängel und Hinweise <span>${d.defects.length}</span></h2>${d.defects.map(x=>`<div class="setrow"><span>${esc(x.text)}</span><span class="pill ${x.sev==="Hinweis"?"ok":x.sev==="gering"?"warn":"crit"}">${esc(x.sev)}</span></div>`).join("")}</div>`:""}
     ${qrBlock(d.qr,false)}
@@ -1809,6 +2023,23 @@ document.addEventListener("click",async e=>{
     case "vphotoview": {openDrawer(`${dhead("Fahrzeugfoto",v.name)}<div class="viewer"><img src="${v.photoThumb}" alt="Foto"></div><div class="row-actions" id="vacts"><button class="btn ghost sm" type="button" data-act="vphoto">Foto ändern</button><button class="btn danger sm" type="button" data-act="vphotodel">Foto entfernen</button></div>`,true);
       if(v.photo) store.getFile(v.photo).then(f=>{const im=document.querySelector("#ov .viewer img");if(im) im.src=URL.createObjectURL(f)}).catch(()=>{});return}
     case "vphotodel": {const vid=v.id,p=v.photo;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);delete x.photo;delete x.photoThumb});if(p) try{await store.remove(p)}catch(e){}closeDrawer();render();toast("Foto entfernt.");return}
+    case "sbscan": return sbPick(true);
+    case "sbfiles": return sbPick(false);
+    case "sbrot": {const pg=sbJob.pages.find(p=>p.id===b.dataset.id);pg.rot+=+b.dataset.d;const el=$("#sbp_"+pg.id);el.innerHTML="";el.appendChild(sbRotated(pg,360));return}
+    case "sbrm": sbJob.pages=sbJob.pages.filter(p=>p.id!==b.dataset.id);return sbChoose();
+    case "sbgo": return sbRun(b.dataset.m);
+    case "sbkey": {const k=$("#ai_key").value.trim();if(!k){toast("Bitte Schlüssel eintragen.");return}LS.set("fa.oaKey",k);return sbRun("ai")}
+    case "sbsave": b.disabled=true;try{await sbSave(false)}catch(e){toast(e.message);b.disabled=false}return;
+    case "sbpagesonly": b.disabled=true;try{await sbSave(true)}catch(e){toast(e.message);b.disabled=false}return;
+    case "sbdiscard": {const job=sbJob;sbJob=null;for(const p of (job&&job.saved)||[]) try{await store.remove(p.file)}catch(e){}closeDrawer();render();toast("Verworfen.");return}
+    case "sbpdf": {b.disabled=true;try{const bl=await sbPdfBlob(v);await saveFile(`Serviceheft_${sanitize(v.plate||v.name)}.pdf`,bl)}catch(e){toast(e.message)}b.disabled=false;return}
+    case "sbpage": {const sb=sbOf(v);const i=sb.pages.findIndex(p=>p.id===b.dataset.id);const pg=sb.pages[i];const ents=sb.entries.filter(e=>e.pageId===pg.id);
+      openDrawer(`${dhead(`Serviceheft · Seite ${i+1}`,v.name)}<div class="viewer"><img src="${pg.thumb}" alt="Seite ${i+1}" id="sbbig"></div>
+        <p class="note">${ents.length?`${ents.length} Eintrag/Einträge übernommen: ${ents.map(e=>dfmt(e.date)).join(", ")}`:"Auf dieser Seite wurde nichts übernommen."}</p>
+        <div class="row-actions">${ents.length?"":`<button class="btn danger sm" type="button" data-act="sbpagedel" data-id="${pg.id}">Seite entfernen</button>`}</div>`,true);
+      store.getFile(pg.file).then(f=>{const im=$("#sbbig");if(im) im.src=URL.createObjectURL(f)}).catch(()=>{});return}
+    case "sbpagedel": {const vid=v.id,id=b.dataset.id;const pg=sbOf(v).pages.find(p=>p.id===id);await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.serviceBook.pages=x.serviceBook.pages.filter(p=>p.id!==id)});
+      try{await store.remove(pg.file)}catch(e){}closeDrawer();render();sbWritePdf(vid).catch(()=>{});toast("Seite entfernt.");return}
     case "theme": {const o=["auto","light","dark"];const n=o[(o.indexOf(LS.get("fa.theme")||"auto")+1)%3];LS.set("fa.theme",n==="auto"?null:n);applyTheme();render();toast(n==="auto"?"Farbschema: automatisch":n==="dark"?"Farbschema: dunkel":"Farbschema: hell");return}
     case "duedone": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.doneDues=x.doneDues||{};x.doneDues[k]={date:todayISO()}});render();toast("Als erledigt markiert.");return}
     case "dueundo": {const k=b.dataset.key,vid=v&&v.id;if(!vid) return;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);if(x.doneDues) delete x.doneDues[k]});render();toast("Wieder offen.");return}
@@ -1966,7 +2197,7 @@ async function analyzeVehicle(v,force){
     if(anaCancel) break;const d=docs[i];
     const st=$("#anast");if(st) st.textContent=`${i+1} von ${docs.length}: ${d.cat} vom ${dfmt(d.date)}`;const pg=$("#pg");if(pg) pg.style.width=Math.round(i/docs.length*100)+"%";
     try{
-      if(!d.file) continue;
+      if(!d.file||d.source==="serviceheft") continue;
       if(d.analyzed&&d.hash&&d.text!=null&&!force){res[d.id]={hash:d.hash,text:d.text,qr:d.qr||[]};continue}
       const f=await store.getFile(d.file);const hash=d.hash||await fileHash(f);
       const r=await extract(await prepImage(f));res[d.id]={hash,text:(r.text||"").slice(0,6000),qr:r.qr||[]};
@@ -1977,7 +2208,7 @@ async function analyzeVehicle(v,force){
     if(d.cat==="HU/AU"&&!(d.defects&&d.defects.length)){const df=parseDefects(r.text);if(df.length)d.defects=df}}});
   const V2=V(v.id);const f=[];
   // Duplikate (gleiche Datei)
-  const byHash={};for(const d of V2.docs) if(d.hash) (byHash[d.hash]=byHash[d.hash]||[]).push(d);
+  const byHash={};for(const d of V2.docs) if(d.hash&&d.source!=="serviceheft") (byHash[d.hash]=byHash[d.hash]||[]).push(d);
   for(const g of Object.values(byHash)) if(g.length>1){g.sort((a,b)=>(a.added||a.date).localeCompare(b.added||b.date));for(const d of g.slice(1)) f.push({type:"dup",doc:d.id,keep:g[0].id,on:true})}
   const dupIds0=new Set(f.filter(x=>x.type==="dup").map(x=>x.doc));
   // Nachkontrolle / Nachprüfung: als HU/AU einsortieren und mit dem HU-Bericht verknüpfen
