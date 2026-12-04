@@ -167,6 +167,11 @@ td.num,th.num{text-align:right}
 .vthumb{width:100%;height:84px;object-fit:cover;border-radius:10px;display:block}
 .sbphoto{width:100%;max-height:340px;object-fit:cover;border-radius:14px;display:block}
 @media(max-width:600px){.headmain{flex-direction:column;gap:12px}.vphoto{width:100%;height:190px}.side .vthumb{display:none}}
+.lastsvc{border-color:color-mix(in srgb,var(--accent) 35%,var(--line-2,var(--line)))}
+.lastsvc-in{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:16px;align-items:start}
+.lastsvc-in>div:only-child{grid-column:1/-1}
+.lastsvc-big{font-family:var(--f-display);font-size:24px;font-weight:750;letter-spacing:-.02em}.lastsvc-big span{color:var(--muted);font-weight:600;font-size:18px}
+@media(max-width:700px){.lastsvc-in{grid-template-columns:1fr}}
 .sbpages{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
 .sbpage{display:flex;flex-direction:column;gap:6px;align-items:center;background:var(--surface-2);border:1px solid var(--line-2,var(--line));border-radius:12px;padding:8px;font-size:12px;color:var(--muted)}
 .sbpage img,.sbprev canvas{width:100%;height:150px;object-fit:contain;display:block;border-radius:8px;background:#fff}
@@ -796,6 +801,50 @@ function aiBox(ctx){
 const SB_KINDS=["Inspektion","Ölwechsel","Zahnriemen","Bremsflüssigkeit","Luftfilter","Innenraumfilter","Kraftstofffilter","Zündkerzen","Getriebeöl","Sonstiges"];
 const SB_KW={Inspektion:/inspektion|service|wartung|durchsicht/i,"Ölwechsel":/öl|oel|motoröl|ölfilter/i,Zahnriemen:/zahnriemen/i,"Bremsflüssigkeit":/bremsfl/i,Luftfilter:/luftfilter/i,Innenraumfilter:/innenraum|pollen|staubfilter/i,Kraftstofffilter:/kraftstoff|diesel ?filter/i,"Zündkerzen":/zündkerz|zuendkerz/i,"Getriebeöl":/getriebe|atf|dsg/i};
 const sbOf=v=>v.serviceBook||{pages:[],entries:[]};
+const SB_TYPES=["Inspektion mit Ölwechsel","Inspektion ohne Ölwechsel","Ölwechsel-Service","LongLife-Service","Feste Intervalle","Zwischenservice","Sonstiges"];
+const SB_NEXT_LABEL="Service (laut Serviceheft)";
+/* Zuletzt durchgeführter Service: Serviceheft-Einträge und Werkstattbelege */
+function lastService(v){
+  const sb=sbOf(v);const c=[];
+  for(const e of sb.entries) if(e.date) c.push({date:e.date,km:e.km,type:e.serviceType||"",works:(e.kinds||[]).join(", "),oil:e.oilSpec||"",ws:e.workshop||"",next:{date:e.nextDate||"",km:e.nextKm||""},order:e.orderNo||"",entry:e,doc:e.docId&&v.docs.find(d=>d.id===e.docId)});
+  for(const d of v.docs) if(d.source!=="serviceheft"&&d.date&&(d.cat==="Inspektion"||(d.cat==="Wartung"&&/öl|oel|inspektion|service/i.test(d.title||"")))&&!sb.entries.some(e=>e.docId===d.id))
+    c.push({date:d.date,km:d.km,type:d.cat==="Inspektion"?"Inspektion":"Wartung",works:d.title||"",oil:"",ws:d.workshop||"",next:(()=>{const n=(d.next||[]).find(x=>/inspektion|service|öl/i.test(x.label));return n?{date:n.date,km:n.km}:{date:"",km:""}})(),order:"",doc:d});
+  return c.sort((a,b)=>b.date.localeCompare(a.date))[0]||null;
+}
+function lastServiceCard(v,compact){
+  const s=lastService(v);
+  if(!s) return compact?"":`<div class="panel lastsvc"><h2>Zuletzt durchgeführter Service</h2><p class="note">Noch kein Service erfasst. Serviceheft-Seite scannen oder Inspektionsrechnung hinzufügen.</p></div>`;
+  const st=s.next.date?status(s.next.date):null;const stamp=s.entry&&sbOf(v).pages.find(p=>p.id===s.entry.pageId);
+  const f=(l,val)=>val?`<div class="sb-c"><span class="label">${l}</span><span class="sb-v">${val}</span></div>`:"";
+  return `<div class="panel lastsvc"><h2>Zuletzt durchgeführter Service <span>${s.entry?"aus dem Serviceheft":"aus Beleg"}</span></h2>
+    <div class="lastsvc-in">${stamp?`<div class="sbcropbox" data-crop="${esc(stamp.file)}|${boxStr(s.entry.box)}" data-w="320"><span class="spinner"></span></div>`:""}
+    <div style="min-width:0;display:flex;flex-direction:column;gap:10px"><div class="lastsvc-big">${dfmt(s.date)}${s.km?` <span>· ${kmf(s.km)}</span>`:""}</div>
+    <div class="sb-grid">${f("Serviceart",esc(s.type))}${f("Arbeiten",esc(s.works))}${f("Ölnorm",esc(s.oil))}${f("Werkstatt",esc(s.ws))}${f("Nächster Service",(s.next.date?dfmt(s.next.date):"")+(s.next.date&&s.next.km?" oder ":"")+(s.next.km?kmf(s.next.km):"")+(st?` <span class="pill ${st.cls}">${st.txt}</span>`:""))}${f("Auftragsnummer",esc(s.order))}</div>
+    <div class="row-actions">${s.entry?`<button class="btn ghost sm" type="button" data-act="sbentry" data-id="${s.entry.id}">Details</button>`:""}${s.doc&&s.doc.source!=="serviceheft"?`<button class="btn ghost sm" type="button" data-act="open" data-id="${s.doc.id}">Rechnung</button>`:""}${s.doc&&s.doc.source==="serviceheft"&&!s.entry?"":""}</div></div></div></div>`;
+}
+function sbFields(e,v,known,pageLabel){
+  const m=e.link!==undefined?(e.link?{id:e.link}:null):sbMatch(v,e);const cands=v.docs.filter(x=>x.source!=="serviceheft").sort((a,b)=>b.date.localeCompare(a.date));
+  return `<div class="form sbform">
+        ${pageLabel!=null?`<label>Übernehmen</label><span><label class="plon"><input type="checkbox" class="sb_take" ${known?"":"checked"}> ${known?`<span class="note">schon im Serviceheft übernommen</span>`:esc(pageLabel)}</label></span>`:""}
+        <label>Datum</label><input type="date" class="sb_date" value="${esc(e.date||"")}">
+        <label>km-Stand</label><input type="number" inputmode="numeric" class="sb_km" value="${esc(e.km??"")}">
+        <label>Serviceart</label><select class="sb_type"><option value=""></option>${SB_TYPES.map(t=>`<option ${t===e.serviceType?"selected":""}>${t}</option>`).join("")}</select>
+        <label>Arbeiten</label><span class="sbkinds">${SB_KINDS.map(k=>`<label class="chipchk"><input type="checkbox" value="${k}" ${(e.kinds||[]).includes(k)?"checked":""}><span>${k}</span></label>`).join("")}</span>
+        <label>Ölnorm</label><input class="sb_oil" value="${esc(e.oilSpec||"")}" placeholder="z. B. VW 507 00, 5W-30">
+        <label>Nächster Service</label><span class="wrow"><input type="date" class="sb_ndate" value="${esc(e.nextDate||"")}"><span class="plnum">oder bei <input type="number" class="sb_nkm" value="${esc(e.nextKm??"")}" placeholder="km"></span></span>
+        <label>Werkstatt</label><input class="sb_ws" value="${esc(e.workshop||"")}">
+        <label>Stempel / Unterschrift</label><span><label class="plon"><input type="checkbox" class="sb_stamped" ${e.stamped!==false?"checked":""}> vorhanden</label></span>
+        <label>Auftragsnummer</label><input class="sb_order" value="${esc(e.orderNo||"")}">
+        <label>Notiz</label><input class="sb_note" value="${esc(e.note||"")}">
+        <label>Rechnung</label><select class="sb_link"><option value="">${pageLabel!=null?"Neu in Historie anlegen":"keine verknüpft"}</option>${cands.map(d=>`<option value="${d.id}" ${m&&m.id===d.id?"selected":""}>Mit „${esc((d.title||d.cat).slice(0,40))}“ vom ${dfmt(d.date)} verknüpfen</option>`).join("")}</select>
+      </div>`;
+}
+function sbReadFields(r){const g=c=>r.querySelector(c);return {date:g(".sb_date").value,km:g(".sb_km").value?+g(".sb_km").value:null,serviceType:g(".sb_type").value,kinds:[...r.querySelectorAll(".sbkinds input:checked")].map(x=>x.value),
+  oilSpec:g(".sb_oil").value.trim(),nextDate:g(".sb_ndate").value,nextKm:g(".sb_nkm").value?+g(".sb_nkm").value:null,workshop:g(".sb_ws").value.trim(),stamped:g(".sb_stamped").checked,orderNo:g(".sb_order").value.trim(),note:g(".sb_note").value.trim(),link:g(".sb_link").value}}
+function sbNext(e,v){if(!e.nextDate&&!e.nextKm) return null;let date=e.nextDate;
+  if(!date&&e.nextKm&&v){const rate=kmPerDay(v),base=v.km||e.km;if(rate>0&&base) date=new Date(Date.now()+Math.max(0,(e.nextKm-base)/rate)*864e5).toISOString().slice(0,10)}
+  return date?{label:SB_NEXT_LABEL,date,km:e.nextKm||""}:null}
+function sbApplyToDoc(d,e,v){const n=sbNext(e,v);d.next=(d.next||[]).filter(x=>x.label!==SB_NEXT_LABEL);if(n) d.next.push(n)}
 const sbImg={};
 function sbBitmap(path){if(!sbImg[path]) sbImg[path]=store.getFile(path).then(f=>createImageBitmap(f)).catch(e=>{delete sbImg[path];throw e});return sbImg[path]}
 function sbCropCanvas(src,box,maxW){
@@ -814,15 +863,15 @@ const boxStr=b=>b?[b.x,b.y,b.w,b.h].map(n=>(+n).toFixed(4)).join(","):"";
 function serviceheft(v){
   const sb=sbOf(v);const ents=[...sb.entries].sort((a,b)=>(b.date||"").localeCompare(a.date||""));
   const pageNo=id=>sb.pages.findIndex(p=>p.id===id)+1;setTimeout(()=>sbFillCrops(),0);
-  return `<div class="panel"><h2>Digitales Serviceheft <span>${sb.pages.length} Seiten · ${sb.entries.length} Einträge</span></h2>
+  return `${lastServiceCard(v)}<div class="panel"><h2>Digitales Serviceheft <span>${sb.pages.length} Seiten · ${sb.entries.length} Einträge</span></h2>
     <p class="note">Fotografiere das Serviceheft Seite für Seite. Die Einträge (Datum, km, Arbeiten, Werkstatt) werden ausgelesen, du prüfst sie und übernimmst sie in die Historie. Später einfach nur die neue Seite nachscannen, bereits übernommene Stempel werden erkannt.</p>
     <div class="row-actions"><button class="btn" type="button" data-act="sbscan">${ICON.cam}Seiten fotografieren</button><button class="btn ghost" type="button" data-act="sbfiles">Fotos/Scans wählen</button>${sb.pages.length?`<button class="btn ghost" type="button" data-act="sbpdf">Als PDF</button>`:""}</div></div>
   ${sb.pages.length?`<div class="panel"><h2>Seiten</h2><div class="sbpages">${sb.pages.map((p,i)=>`<button class="sbpage" type="button" data-act="sbpage" data-id="${p.id}"><img src="${p.thumb}" alt="Seite ${i+1}"><span>Seite ${i+1}</span></button>`).join("")}</div></div>`:""}
   ${ents.length?`<div class="panel"><h2>Einträge im Serviceheft</h2>${ents.map(e=>{const d=e.docId&&v.docs.find(z=>z.id===e.docId);const pg=sb.pages.find(p=>p.id===e.pageId);
     return `<div class="sbent"><div class="sbcropbox" ${pg?`data-crop="${esc(pg.file)}|${boxStr(e.box)}" data-w="360"`:""}><span class="spinner"></span></div>
       <div style="min-width:0"><div class="due-t">${e.date?dfmt(e.date):"ohne Datum"}${e.km?` · ${kmf(e.km)}`:""}</div><div>${(e.kinds||[]).map(k=>`<span class="cat">${esc(k)}</span>`).join("")}</div>
-      <div class="due-d">${esc(e.workshop||"")}${e.note?` · ${esc(e.note)}`:""} · Seite ${pageNo(e.pageId)}</div>
-      ${d?`<div class="row-actions" style="margin-top:6px"><button class="btn ghost sm" type="button" data-act="open" data-id="${d.id}">${d.source==="serviceheft"?"Eintrag öffnen":"Verknüpfte Rechnung"}</button></div>`:""}</div></div>`}).join("")}</div>`:""}`;
+      <div class="due-d">${[e.serviceType,e.oilSpec?"Öl "+e.oilSpec:"",e.workshop,e.orderNo?"Auftrag "+e.orderNo:"",(e.nextDate||e.nextKm)?"nächster Service "+[e.nextDate?dfmt(e.nextDate):"",e.nextKm?kmf(e.nextKm):""].filter(Boolean).join(" / "):"",e.note,"Seite "+pageNo(e.pageId)].filter(Boolean).map(esc).join(" · ")}</div>
+      <div class="row-actions" style="margin-top:6px"><button class="btn ghost sm" type="button" data-act="sbentry" data-id="${e.id}">Details / bearbeiten</button>${d&&d.source!=="serviceheft"?`<button class="btn ghost sm" type="button" data-act="open" data-id="${d.id}">Verknüpfte Rechnung</button>`:""}</div></div></div>`}).join("")}</div>`:""}`;
 }
 /* ---- Import ---- */
 let sbJob=null;
@@ -860,10 +909,11 @@ function sbChoose(){
 }
 async function aiReadServicePage(canvas){
   const key=aiKey();const url=canvas.toDataURL("image/jpeg",.85);
-  const schema={type:"object",additionalProperties:false,required:["entries"],properties:{entries:{type:"array",items:{type:"object",additionalProperties:false,required:["date","km","kinds","workshop","note","box"],properties:{
+  const schema={type:"object",additionalProperties:false,required:["entries"],properties:{entries:{type:"array",items:{type:"object",additionalProperties:false,required:["date","km","serviceType","kinds","oilSpec","nextDate","nextKm","workshop","stamped","orderNo","note","box"],properties:{
+    serviceType:{type:"string",enum:["",...SB_TYPES]},oilSpec:{type:"string",description:"Ölnorm/Viskosität, z. B. VW 507 00 5W-30"},nextDate:{type:"string",description:"nächster Service als YYYY-MM-DD (bei Monat/Jahr Monatsletzter) oder leer"},nextKm:{type:["number","null"]},stamped:{type:"boolean",description:"Stempel oder Unterschrift vorhanden"},orderNo:{type:"string",description:"Auftrags- oder Rechnungsnummer"},
     date:{type:"string",description:"YYYY-MM-DD oder leer"},km:{type:["number","null"]},kinds:{type:"array",items:{type:"string",enum:SB_KINDS}},workshop:{type:"string",description:"Werkstatt laut Stempel"},note:{type:"string",description:"weitere Arbeiten/Hinweise, kurz"},
     box:{type:"object",additionalProperties:false,required:["x","y","w","h"],properties:{x:{type:"number"},y:{type:"number"},w:{type:"number"},h:{type:"number"}},description:"Bereich dieses Eintrags auf der Seite, relativ 0..1 (x,y = links oben)"}}}}}};
-  const body={model:aiModel(),input:[{role:"user",content:[{type:"input_text",text:`Das ist eine Seite eines deutschen Fahrzeug-Serviceheftes (z. B. VW Serviceplan, Inspektionsnachweis). Liste jeden ausgefüllten Eintrag bzw. jedes Stempelfeld einzeln auf: Datum, km-Stand, durchgeführte Arbeiten (kinds), Werkstatt aus dem Stempel, kurze Notiz. Leere Vordruckfelder weglassen. Datum als YYYY-MM-DD. Heute ist ${todayISO()}.`},{type:"input_image",image_url:url,detail:"high"}]}],
+  const body={model:aiModel(),input:[{role:"user",content:[{type:"input_text",text:`Das ist eine Seite eines deutschen Fahrzeug-Serviceheftes (z. B. VW Serviceplan, Inspektionsnachweis). Liste jeden ausgefüllten Eintrag bzw. jedes Stempelfeld einzeln auf: Datum, km-Stand, Serviceart (Inspektion mit/ohne Ölwechsel, LongLife, feste Intervalle …), durchgeführte Arbeiten (kinds), Ölnorm, nächster Service (Datum und/oder km), Werkstatt aus dem Stempel, ob Stempel/Unterschrift vorhanden, Auftragsnummer, kurze Notiz. Leere Vordruckfelder weglassen. Datum als YYYY-MM-DD. Heute ist ${todayISO()}.`},{type:"input_image",image_url:url,detail:"high"}]}],
     text:{format:{type:"json_schema",name:"serviceheft",strict:true,schema}}};
   if(/^gpt-5/.test(aiModel())) body.reasoning={effort:"minimal"};
   const r=await withTimeout(fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(body)}),150000,"OpenAI hat nicht geantwortet.");
@@ -883,7 +933,7 @@ async function localReadServicePage(canvas){
 function sbParseLines(lines,W,H){
   const out=[];let cur=null;const dre=/(\d{1,2})\s?[.,]\s?(\d{1,2})\s?[.,]\s?(\d{4}|\d{2})(?!\d)/;
   const L=lines.filter(l=>l.t);const yc=l=>l.b?(l.b.y0+l.b.y1)/2:null;
-  for(const l of L){const m=l.t.match(dre);const iso=m&&isoDate(m[1],m[2],m[3]);if(iso&&iso<=todayISO()){l.anchor=true;out.push({date:iso,lines:[l],y:yc(l)})}}
+  for(const l of L){const m=!/nächst|naechst|fällig/i.test(l.t)&&l.t.match(dre);const iso=m&&isoDate(m[1],m[2],m[3]);if(iso&&iso<=todayISO()){l.anchor=true;out.push({date:iso,lines:[l],y:yc(l)})}}
   if(out.length&&out.every(e=>e.y!=null)){
     const gap=out.length>1?Math.min(...out.slice(1).map((e,i)=>Math.abs(e.y-out[i].y)))*0.75:H*0.2;
     for(const l of L){if(l.anchor||yc(l)==null) continue;let best=null,bd=1e9;for(const e of out){const dd=Math.abs(yc(l)-e.y);if(dd<bd){bd=dd;best=e}}if(best&&bd<=gap) best.lines.push(l)}
@@ -891,11 +941,16 @@ function sbParseLines(lines,W,H){
   }else{out.length=0;for(const l of L){if(l.anchor){cur={date:l.t.match(dre)&&isoDate(...l.t.match(dre).slice(1,4)),lines:[l]};out.push(cur)}else if(cur) cur.lines.push(l)}}
   return out.map(e=>{const T=e.lines.map(x=>x.t).join("\n");
     const km=(T.match(/km[^\d\n]{0,14}(\d{1,3}(?:[. ]\d{3})+|\d{4,6})(?![.,]\d{2}[.,])/i)||T.match(/(\d{1,3}(?:[. ]\d{3})+|\d{4,6})[ \t]*km/i)||[])[1];
-    const kinds=Object.entries(SB_KW).filter(([,re])=>re.test(T)).map(([k])=>k);
+    const kinds=Object.entries(SB_KW).filter(([,re])=>re.test(T.replace(/nächst[^\n]*/gi,""))).map(([k])=>k);
+    const oil=(T.match(/VW\s?5\d{2}[\s.]?\d{2}(?:[^\n]{0,4}\d{1,2}\s?W[\s-]?\d{2})?|\b\d{1,2}\s?W[\s-]?\d{2}\b/i)||[""])[0].replace(/\s+/g," ");
+    const nl=e.lines.map(x=>x.t).find(t=>/nächst|naechst/i.test(t))||"";const nm=nl.match(/(\d{1,2})\s?[.,]\s?(\d{1,2})\s?[.,]\s?(\d{4}|\d{2})/)||null,nmy=!nm&&nl.match(/(\d{1,2})\s?[./]\s?(\d{4})/);
+    const nextDate=nm?isoDate(nm[1],nm[2],nm[3]):nmy?endOfMonth(nmy[1],nmy[2]):"";const nk=nl.match(/(\d{1,3}(?:[. ]\d{3})+|\d{4,6})\s*km/i);
+    const order=(T.match(/(?:auftrag|rechnung|ra)[\s.-]*(?:s-?)?(?:nr|nummer)?\.?:?\s*([A-Z0-9][A-Z0-9\/-]{3,})/i)||[])[1]||"";
+    const type=/longlife|long life|flexibel/i.test(T)?"LongLife-Service":/feste?\s+(wartungs)?intervall/i.test(T)?"Feste Intervalle":/inspektion/i.test(T)&&/öl/i.test(T)?"Inspektion mit Ölwechsel":/inspektion/i.test(T)?"Inspektion ohne Ölwechsel":/ölwechsel/i.test(T)?"Ölwechsel-Service":"";
     const ws=(e.lines.find(x=>/gmbh|autohaus|werkstatt|\bkg\b|service|kfz/i.test(x.t))||{}).t||"";
     const bs=e.lines.map(x=>x.b).filter(Boolean);let box=null;
     if(bs.length&&W){const x0=Math.min(...bs.map(b=>b.x0)),y0=Math.min(...bs.map(b=>b.y0)),x1=Math.max(...bs.map(b=>b.x1)),y1=Math.max(...bs.map(b=>b.y1));box={x:x0/W,y:Math.max(0,y0/H-0.03),w:(x1-x0)/W,h:(y1-y0)/H+0.05}}
-    return {date:e.date,km:km?num(km):null,kinds:kinds.length?kinds:["Inspektion"],workshop:ws.slice(0,60),note:"",box};
+    return {date:e.date,km:km?num(km):null,serviceType:type,kinds:kinds.length?kinds:["Inspektion"],oilSpec:oil,nextDate,nextKm:nk?num(nk[1]):null,stamped:true,orderNo:order,workshop:ws.slice(0,60),note:"",box};
   });
 }
 async function sbRun(mode){
@@ -933,34 +988,24 @@ function sbReview(){
     ${job.found.length&&job.found.every(e=>sbKnown(v,e))?`<div class="infobox">Alle Einträge dieser Seite(n) sind schon übernommen. Vermutlich wurde die Seite schon gescannt, dann „Verwerfen“.</div>`:""}
     <p>${job.found.length} Einträge erkannt${job.cost?` · Kosten dieses Abrufs: ${esc(job.cost)}`:""}. Bitte prüfen und korrigieren. Nur angehakte Einträge werden übernommen.</p>
     <div id="sbrows">${job.found.map(e=>{const known=sbKnown(v,e);const m=sbMatch(v,e);
-      return `<div class="sbrow" data-id="${e.id}"><div class="sbcropbox" id="sbc_${e.id}"></div>
-      <div class="form sbform">
-        <label>Übernehmen</label><span><label class="plon"><input type="checkbox" class="sb_take" ${known?"":"checked"}> ${known?`<span class="note">schon im Serviceheft übernommen</span>`:`Seite ${pageNo(e.pageId)}`}</label></span>
-        <label>Datum</label><input type="date" class="sb_date" value="${esc(e.date||"")}">
-        <label>km-Stand</label><input type="number" inputmode="numeric" class="sb_km" value="${esc(e.km??"")}">
-        <label>Arbeiten</label><span class="sbkinds">${SB_KINDS.map(k=>`<label class="chipchk"><input type="checkbox" value="${k}" ${(e.kinds||[]).includes(k)?"checked":""}><span>${k}</span></label>`).join("")}</span>
-        <label>Werkstatt</label><input class="sb_ws" value="${esc(e.workshop||"")}">
-        <label>Notiz</label><input class="sb_note" value="${esc(e.note||"")}">
-        <label>Rechnung</label><select class="sb_link"><option value="">Neu in Historie anlegen</option>${cands().map(d=>`<option value="${d.id}" ${m&&m.id===d.id?"selected":""}>Mit „${esc((d.title||d.cat).slice(0,40))}“ vom ${dfmt(d.date)} verknüpfen</option>`).join("")}</select>
-      </div></div>`}).join("")||`<p class="note">Keine Einträge erkannt. Die Seiten werden trotzdem gespeichert. Einträge kannst du später über „+ Eintrag ohne Beleg“ ergänzen.</p>`}</div>
+      return `<div class="sbrow" data-id="${e.id}"><div class="sbcropbox" id="sbc_${e.id}"></div>${sbFields(e,v,known,"Seite "+pageNo(e.pageId))}</div>`}).join("")||`<p class="note">Keine Einträge erkannt. Die Seiten werden trotzdem gespeichert. Einträge kannst du später über „+ Eintrag ohne Beleg“ ergänzen.</p>`}</div>
     <div class="row-actions"><button class="btn" type="button" data-act="sbsave">Übernehmen</button><button class="btn ghost" type="button" data-act="sbpagesonly">Nur Seiten speichern</button><button class="btn danger" type="button" data-act="sbdiscard">Verwerfen</button></div>
     <p class="note">„Verknüpfen“ legt keinen doppelten Eintrag an, sondern hängt den Stempel an die vorhandene Rechnung.</p>`,false);
   for(const e of job.found){const el=$("#sbc_"+e.id);const pg=job.pages.find(p=>p.id===e.pageId);if(el&&pg) el.appendChild(sbCropCanvas(sbRotated(pg,1600),e.box,420))}
 }
 async function sbSave(onlyPages){
   const job=sbJob;const vid=job.vid;
-  const rows=onlyPages?[]:[...document.querySelectorAll("#sbrows .sbrow")].map(r=>{const e=job.found.find(x=>x.id===r.dataset.id);return {...e,take:r.querySelector(".sb_take").checked,date:r.querySelector(".sb_date").value,km:r.querySelector(".sb_km").value?+r.querySelector(".sb_km").value:null,
-    kinds:[...r.querySelectorAll(".sbkinds input:checked")].map(x=>x.value),workshop:r.querySelector(".sb_ws").value.trim(),note:r.querySelector(".sb_note").value.trim(),link:r.querySelector(".sb_link").value}}).filter(x=>x.take);
+  const rows=onlyPages?[]:[...document.querySelectorAll("#sbrows .sbrow")].map(r=>{const e=job.found.find(x=>x.id===r.dataset.id);return {...e,...sbReadFields(r),take:r.querySelector(".sb_take").checked}}).filter(x=>x.take);
   if(rows.some(x=>!x.date)){toast("Bitte bei jedem angehakten Eintrag ein Datum eintragen.");return}
   let created=0,linked=0;
   await mutate(a=>{const v=a.vehicles.find(z=>z.id===vid);v.serviceBook=v.serviceBook||{pages:[],entries:[]};const sb=v.serviceBook;
     for(const p of job.saved) if(!sb.pages.some(x=>x.id===p.id)) sb.pages.push(p);
-    for(const e of rows){const entry={id:e.id,pageId:e.pageId,date:e.date,km:e.km,kinds:e.kinds,workshop:e.workshop,note:e.note,box:e.box||null,added:todayISO()};
-      if(e.link){const d=v.docs.find(z=>z.id===e.link);if(d){d.stamp={entryId:e.id,pageId:e.pageId,file:e.pagePath,box:e.box||null};entry.docId=d.id;linked++}}
+    for(const e of rows){const entry={id:e.id,pageId:e.pageId,date:e.date,km:e.km,kinds:e.kinds,serviceType:e.serviceType,oilSpec:e.oilSpec,nextDate:e.nextDate,nextKm:e.nextKm,stamped:e.stamped,orderNo:e.orderNo,workshop:e.workshop,note:e.note,box:e.box||null,added:todayISO()};
+      if(e.link){const d=v.docs.find(z=>z.id===e.link);if(d){d.stamp={entryId:e.id,pageId:e.pageId,file:e.pagePath,box:e.box||null};sbApplyToDoc(d,entry,v);entry.docId=d.id;linked++}}
       if(!entry.docId){const id=uid();const kinds=e.kinds.length?e.kinds:["Inspektion"];
-        v.docs.push({id,cat:kinds.includes("Inspektion")?"Inspektion":(kinds.length===1&&kinds[0]==="Sonstiges"?"Sonstiges":"Wartung"),date:e.date,km:e.km||"",cost:"",title:kinds.filter(k=>k!=="Sonstiges").join(", ")||"Serviceheft-Eintrag",
-          workshop:e.workshop,note:(e.note?e.note+"\n":"")+"Aus dem Serviceheft übernommen.",next:[],defects:[],file:e.pagePath,source:"serviceheft",stamp:{entryId:e.id,pageId:e.pageId,file:e.pagePath,box:e.box||null},added:todayISO()});
-        entry.docId=id;created++}
+        v.docs.push({id,cat:kinds.includes("Inspektion")?"Inspektion":(kinds.length===1&&kinds[0]==="Sonstiges"?"Sonstiges":"Wartung"),date:e.date,km:e.km||"",cost:"",title:(e.serviceType&&e.serviceType!=="Sonstiges"?e.serviceType+(kinds.filter(k=>k!=="Inspektion"&&k!=="Ölwechsel"&&k!=="Sonstiges").length?", "+kinds.filter(k=>k!=="Inspektion"&&k!=="Ölwechsel"&&k!=="Sonstiges").join(", "):""):kinds.filter(k=>k!=="Sonstiges").join(", "))||"Serviceheft-Eintrag",
+          workshop:e.workshop,note:[e.serviceType,e.oilSpec?"Öl: "+e.oilSpec:"",e.orderNo?"Auftrag: "+e.orderNo:"",e.note,"Aus dem Serviceheft übernommen."].filter(Boolean).join("\n"),next:[],defects:[],file:e.pagePath,source:"serviceheft",stamp:{entryId:e.id,pageId:e.pageId,file:e.pagePath,box:e.box||null},added:todayISO()});
+        sbApplyToDoc(v.docs[v.docs.length-1],entry,v);entry.docId=id;created++}
       sb.entries.push(entry);if(e.km&&(!v.km||e.km>v.km)) v.km=e.km;
     }});
   sbJob=null;closeDrawer();ui.tab="serviceheft";render();toast(`Serviceheft: ${created} neu in der Historie, ${linked} mit Rechnungen verknüpft.`);
@@ -1571,12 +1616,13 @@ function kmChart(v){
 function overview(v){
   if(!v.docs.length) return `<div class="empty"><h2>Noch keine Belege</h2><p>Fotografiere einen Beleg oder leg Dateien in den Drive-Ordner <b>Eingang</b>. Danach erscheinen Historie, Kosten und Fristen.</p><div class="row-actions" style="justify-content:center"><button class="btn" type="button" data-act="camera">${ICON.cam}Beleg fotografieren</button><button class="btn ghost" type="button" data-act="upload">Datei wählen</button><button class="btn ghost" type="button" data-act="entry">+ Eintrag ohne Beleg</button></div></div>`;
   const s=stats(v), ds=dues(v), cats=CATS.filter(c=>s.byCat[c]), maxC=Math.max(1,...Object.values(s.byCat)), yrs=Object.keys(s.byYear).sort(), maxY=Math.max(1,...Object.values(s.byYear));
-  const lastSvc=[...v.docs].filter(d=>d.cat==="Inspektion"||d.cat==="Wartung").sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const lastSvc=(()=>{const x=lastService(v);return x?{date:x.date,km:x.km,title:x.type||x.works,cat:"Service"}:null})();
   return `<div class="kpis">
     <div class="kpi"><span class="label">Nächste Frist</span><span class="v">${ds[0]?dfmt(ds[0].date):"–"}</span><span class="s">${ds[0]?esc(ds[0].label):"keine erkannt"}</span></div>
     <div class="kpi"><span class="label">Letzter Service</span><span class="v">${lastSvc?mfmt(lastSvc.date):"–"}</span><span class="s">${lastSvc?esc(lastSvc.title||lastSvc.cat)+(lastSvc.km?" · "+kmf(lastSvc.km):""):"noch keiner erfasst"}</span></div>
     <div class="kpi"><span class="label">Werkstattkosten</span><span class="v">${eur0(s.total)}</span><span class="s">Ø ${eur0(s.perYear)} pro Jahr</span></div>
     <div class="kpi"><span class="label">Pro 100 km</span><span class="v">${s.per100!=null?eur(s.per100):"–"}</span><span class="s">ohne Kraftstoff</span></div></div>
+  ${(()=>{setTimeout(()=>sbFillCrops(),0);return lastServiceCard(v,true)})()}
   <div class="panel"><h2>Zeitleiste <span>zuletzt gemacht · als Nächstes</span></h2>${dashTimeline(v,ds)}
     <div class="row-actions"><button class="btn ghost sm" type="button" data-act="mnew">+ Termin planen</button><button class="btn ghost sm" type="button" data-act="dmnew">+ Schaden erfassen</button><button class="chip" type="button" data-tab="termine">Alle Termine</button><button class="chip" type="button" data-tab="belege">Alle Belege</button></div></div>
   <div class="grid2"><div class="panel"><h2>Kilometerstand</h2>${kmChart(v)}</div>
@@ -2031,6 +2077,20 @@ document.addEventListener("click",async e=>{
     case "sbkey": {const k=$("#ai_key").value.trim();if(!k){toast("Bitte Schlüssel eintragen.");return}LS.set("fa.oaKey",k);return sbRun("ai")}
     case "sbsave": b.disabled=true;try{await sbSave(false)}catch(e){toast(e.message);b.disabled=false}return;
     case "sbpagesonly": b.disabled=true;try{await sbSave(true)}catch(e){toast(e.message);b.disabled=false}return;
+    case "sbentry": {const e=sbOf(v).entries.find(x=>x.id===b.dataset.id);if(!e) return;const pg=sbOf(v).pages.find(p=>p.id===e.pageId);
+      openDrawer(`${dhead("Serviceheft-Eintrag",e.date?dfmt(e.date):"")}<div class="sbrow" id="sbedit" data-id="${e.id}"><div class="sbcropbox" ${pg?`data-crop="${esc(pg.file)}|${boxStr(e.box)}"`:""}><span class="spinner"></span></div>${sbFields({...e,link:e.docId&&v.docs.find(d=>d.id===e.docId&&d.source!=="serviceheft")?e.docId:""},v,false,null)}</div>
+        <div class="row-actions"><button class="btn" type="button" data-act="sbentrysave">Speichern</button><button class="btn ghost" type="button" data-act="close">Abbrechen</button><button class="btn danger" type="button" data-act="sbentrydel" style="margin-left:auto">Eintrag löschen</button></div>`,false);
+      setTimeout(()=>sbFillCrops($("#ov")),0);return}
+    case "sbentrysave": {const r=$("#sbedit");const id=r.dataset.id,f=sbReadFields(r),vid=v.id;if(!f.date){toast("Bitte ein Datum eintragen.");return}
+      await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);const e=x.serviceBook.entries.find(z=>z.id===id);if(!e) return;const {link,...fields}=f;Object.assign(e,fields);
+        const own=e.docId&&x.docs.find(d=>d.id===e.docId&&d.source==="serviceheft");
+        if(own){Object.assign(own,{date:e.date,km:e.km||"",workshop:e.workshop});sbApplyToDoc(own,e,x)}
+        else{const old=e.docId&&x.docs.find(d=>d.id===e.docId);if(old&&old.id!==link){delete old.stamp;old.next=(old.next||[]).filter(n=>n.label!==SB_NEXT_LABEL);delete e.docId}
+          if(link){const d=x.docs.find(z=>z.id===link);if(d){const pg=x.serviceBook.pages.find(p=>p.id===e.pageId);d.stamp={entryId:e.id,pageId:e.pageId,file:pg&&pg.file,box:e.box||null};sbApplyToDoc(d,e,x);e.docId=d.id}}}
+      });closeDrawer();render();toast("Gespeichert.");return}
+    case "sbentrydel": {const id=$("#sbedit").dataset.id,vid=v.id;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);const e=x.serviceBook.entries.find(z=>z.id===id);if(!e) return;
+        const d=e.docId&&x.docs.find(z=>z.id===e.docId);if(d){if(d.source==="serviceheft") x.docs=x.docs.filter(z=>z!==d);else{delete d.stamp;d.next=(d.next||[]).filter(n=>n.label!==SB_NEXT_LABEL)}}
+        x.serviceBook.entries=x.serviceBook.entries.filter(z=>z.id!==id)});closeDrawer();render();toast("Eintrag gelöscht.");return}
     case "sbdiscard": {const job=sbJob;sbJob=null;for(const p of (job&&job.saved)||[]) try{await store.remove(p.file)}catch(e){}closeDrawer();render();toast("Verworfen.");return}
     case "sbpdf": {b.disabled=true;try{const bl=await sbPdfBlob(v);await saveFile(`Serviceheft_${sanitize(v.plate||v.name)}.pdf`,bl)}catch(e){toast(e.message)}b.disabled=false;return}
     case "sbpage": {const sb=sbOf(v);const i=sb.pages.findIndex(p=>p.id===b.dataset.id);const pg=sb.pages[i];const ents=sb.entries.filter(e=>e.pageId===pg.id);
