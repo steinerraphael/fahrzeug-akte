@@ -403,27 +403,23 @@ td{border-bottom:1px solid var(--line-2)}
   .drawer{padding:calc(18px + var(--sat)) 16px calc(28px + var(--sab))}
   .tab{padding:8px 12px;font-size:13.5px}
 }
-/* Auf einen Blick */
-.glance{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.gt{position:relative;text-align:left;background:var(--surface);border:1px solid var(--line-2,var(--line));border-radius:var(--r,12px);box-shadow:var(--sh,none);padding:12px 14px 12px 16px;display:flex;flex-direction:column;gap:3px;min-width:0;cursor:pointer;color:inherit;font:inherit;overflow:hidden}
-.gt::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--line)}
-.gt.ok::before{background:var(--ok)}.gt.warn::before{background:var(--warn)}.gt.crit::before{background:var(--crit)}
-.gt.warn{background:color-mix(in srgb,var(--warn-bg) 55%,var(--surface))}.gt.crit{background:color-mix(in srgb,var(--crit-bg) 60%,var(--surface))}
-.gt .gv{font-family:var(--f-display);font-size:24px;font-weight:700;letter-spacing:-.02em;line-height:1.1;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:8px;min-width:0}
-.gt .gs{font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gt .gs b{color:var(--fg);font-weight:650}
-.gt.warn .gs b{color:var(--warn)}.gt.crit .gs b{color:var(--crit)}
-.gdot{width:14px;height:14px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15)}
-.chips{display:flex;flex-wrap:wrap;gap:6px}
-.kchip{display:inline-flex;gap:6px;align-items:baseline;background:var(--surface);border:1px solid var(--line-2,var(--line));border-radius:999px;padding:5px 11px;font-size:13px;color:var(--fg);cursor:pointer;font:inherit;font-size:13px}
-.kchip span{color:var(--muted);font-size:11.5px;font-weight:600}
-.kchip.add{color:var(--accent);border-style:dashed}
-.costline{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:var(--muted)}.costline b{color:var(--fg)}
-@media (max-width:820px){.glance{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Auf einen Blick (schlicht) */
+.glist{background:var(--surface);border:1px solid var(--line-2,var(--line));border-radius:var(--r,12px);overflow:hidden}
+.grow{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:14px;align-items:center;width:100%;padding:14px 16px;background:none;border:0;border-top:1px solid var(--line-2,var(--line));text-align:left;font:inherit;color:inherit;cursor:pointer}
+.grow:first-child{border-top:0}.grow:hover{background:var(--surface-2)}
+.gdot{width:10px;height:10px;border-radius:50%;background:var(--line)}
+.grow.ok .gdot{background:var(--ok)}.grow.warn .gdot{background:var(--warn)}.grow.crit .gdot{background:var(--crit)}
+.gl{font-weight:600}.gsub{font-size:13px;color:var(--muted);margin-top:1px}
+.gr{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.gr b{display:block;font-weight:650}.gr span{font-size:13px;color:var(--muted)}
+.grow.warn .gr span{color:var(--warn)}.grow.crit .gr span{color:var(--crit)}
+.more{margin-top:4px}.more>summary{cursor:pointer;color:var(--muted);font-size:14px;font-weight:600;padding:6px 0;list-style:none}.more>summary::-webkit-details-marker{display:none}
+.more>summary::after{content:" ›"}.more[open]>summary::after{content:" ‹"}
+.more[open]{display:flex;flex-direction:column;gap:16px}
+.kmline{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;color:var(--muted);font-size:14px}.kmline b{color:var(--fg);font-size:16px}
+.linkbtn2{background:none;border:0;padding:0;color:var(--accent);font:inherit;font-weight:600;cursor:pointer}
 @media (max-width:600px){
-  .glance{gap:8px}.gt{padding:10px 10px 10px 13px}.gt .gv{font-size:21px}.gt .gs{font-size:12px;white-space:normal}
-  .headmain{flex-direction:row;align-items:center;gap:12px}.vphoto{width:72px;height:72px;border-radius:14px}.vphoto.empty span{display:none}
-  .head h1{font-size:22px}.plate.lg{font-size:20px}.head .facts{display:none}.head .btn[data-act=vphoto]{display:none}
+  .headmain{flex-direction:row;align-items:center;gap:12px}.vphoto{width:64px;height:64px;border-radius:12px}
+  .head h1{font-size:22px}.plate.lg{font-size:20px}.grow{padding:13px 14px}
 }
 </style>
 </head>
@@ -1598,9 +1594,8 @@ function vehicleView(v){
   const openD=(v.damages||[]).filter(isOpenDmg).length;
   const tabs=[["uebersicht","Übersicht"],["termine","Termine"],["belege","Belege"],["serviceheft","Serviceheft"],["schaeden",`Schäden${openD?` (${openD} offen)`:""}`],["steckbrief","Steckbrief"],["verkauf","Verkaufsmappe"]];
   let h=`${inboxBanner()}
-  <div class="head"><div class="headmain">${v.photoThumb?`<button class="vphoto" type="button" data-act="vphotoview" title="Fahrzeugfoto"><img src="${v.photoThumb}" alt="Foto ${esc(v.name)}"></button>`:`<button class="vphoto empty" type="button" data-act="vphoto" title="Fahrzeugfoto hinzufügen">${ICON.cam}<span>Foto</span></button>`}<div style="display:flex;flex-direction:column;gap:8px;min-width:0">${plate(v.plate,"lg")}<h1>${esc(v.name)}</h1>${v.archived?`<span class="archtag">archiviert / verkauft</span>`:""}
-    <div class="facts"><span>EZ <b>${mfmt(v.ez)}</b></span><span>Im Besitz seit <b>${mfmt(v.since)}</b></span><span>Kilometerstand <b>${kmf(v.km)}</b></span>${v.fin?`<span>FIN <b style="font-family:var(--f-mono);font-size:12px">${esc(v.fin)}</b></span>`:""}</div>
-    <div class="row-actions" style="display:flex"><button class="btn ghost sm" type="button" data-act="vedit">Fahrzeug bearbeiten</button><button class="btn ghost sm" type="button" data-act="vphoto">${v.photoThumb?"Foto ändern":"Foto hinzufügen"}</button></div></div></div>
+  <div class="head"><div class="headmain">${v.photoThumb?`<button class="vphoto" type="button" data-act="vphotoview" title="Fahrzeugfoto"><img src="${v.photoThumb}" alt="Foto ${esc(v.name)}"></button>`:""}<div style="display:flex;flex-direction:column;gap:6px;min-width:0">${plate(v.plate,"lg")}<h1>${esc(v.name)}</h1>${v.archived?`<span class="archtag">archiviert / verkauft</span>`:""}
+    <div class="kmline"><b>${kmf(v.km)}</b><button class="linkbtn2" type="button" data-act="kmupd">km aktualisieren</button><button class="linkbtn2" type="button" data-act="vedit" style="color:var(--muted)">Bearbeiten</button>${v.photoThumb?"":`<button class="linkbtn2" type="button" data-act="vphoto" style="color:var(--muted)">Foto</button>`}</div></div></div>
     <div class="row-actions"><button class="btn ghost" type="button" data-act="upload">${ICON.file}Datei hinzufügen</button><button class="btn" type="button" data-act="camera">${ICON.cam}Beleg fotografieren</button><button class="btn ghost" type="button" data-act="entry">+ Eintrag ohne Beleg</button></div></div>
   <div class="tabs" role="tablist">${tabs.map(([k,l])=>`<button class="tab" role="tab" type="button" data-tab="${k}" aria-selected="${ui.tab===k}">${l}</button>`).join("")}</div>`;
   if(ui.tab==="uebersicht") h+=overview(v);
@@ -1640,29 +1635,20 @@ const SEV={ok:0,warn:1,crit:2};
 function kmStatus(due,cur){if(!due||!cur) return null;const r=+due-+cur;return r<=0?{cls:"crit",txt:`${kmf(-r)} überfällig`,r}:r<=3000?{cls:"warn",txt:`noch ${kmf(r)}`,r}:{cls:"ok",txt:`noch ${kmf(r)}`,r}}
 function kmAsOf(v){if(v.kmDate) return v.kmDate;const d=[...v.docs].filter(d=>d.km&&+d.km===+v.km).sort((a,b)=>b.date.localeCompare(a.date))[0];return d?d.date:""}
 function glance(v){
-  const ds=dues(v),t=todayISO(),yr=t.slice(0,4);
+  const ds=dues(v);
   const hu=ds.find(d=>d.label==="HU / AU");
   const svc=ds.filter(d=>["Inspektion","Ölwechsel"].includes(dueKind(d.label)))[0];
   const other=ds.filter(d=>d!==hu&&d!==svc)[0];
-  const tile=(cls,label,val,sub,attr)=>`<button class="gt ${cls||""}" type="button" ${attr}><span class="label">${label}</span><span class="gv">${val}</span><span class="gs">${sub}</span></button>`;
+  const row=(cls,label,sub,val,st,attr)=>`<button class="grow ${cls||""}" type="button" ${attr}><span class="gdot"></span><span style="min-width:0"><div class="gl">${label}</div>${sub?`<div class="gsub">${sub}</div>`:""}</span><span class="gr"><b>${val}</b>${st?`<span>${st}</span>`:""}</span></button>`;
   let h="";
-  if(hu){const st=status(hu.date),y=+hu.date.slice(0,4);h+=tile(st.cls,"HU / AU",`<span class="gdot" style="background:${huColor(y)}"></span>${mfmt(hu.date)}`,`<b>${st.txt}</b>`,`data-tab="termine"`)}
-  else h+=tile("","HU / AU","–","noch kein HU-Bericht",`data-tab="termine"`);
+  h+=hu?(()=>{const st=status(hu.date);return row(st.cls,"HU / AU",`Plakette ${hu.date.slice(0,4)}`,mfmt(hu.date),st.txt,`data-tab="termine"`)})():row("","HU / AU","noch kein HU-Bericht","–","",`data-tab="termine"`);
   if(svc){const st=status(svc.date),ks=kmStatus(svc.km,v.km);const w=ks&&SEV[ks.cls]>SEV[st.cls]?ks:st;
-    h+=tile(w.cls,esc(svc.label.length>22?dueKind(svc.label):svc.label),dfmt(svc.date),`<b>${st.txt}</b>${svc.km?` · ${ks?ks.txt:"bei "+kmf(svc.km)}`:""}`,`data-tab="termine"`)}
-  else{const l=lastService(v);h+=tile("","Service","–",l?`zuletzt ${mfmt(l.date)}`:"kein Service erfasst",`data-tab="serviceheft"`)}
-  h+=tile("","Kilometerstand",v.km?Number(v.km).toLocaleString("de-DE"):"–",`${kmAsOf(v)?"Stand "+dfmt(kmAsOf(v))+" · ":""}<b style="color:var(--accent)">aktualisieren</b>`,`data-act="kmupd"`);
-  if(other){const st=status(other.date);h+=tile(st.cls,"Nächster Termin",dfmt(other.date),`${esc(other.label)} · <b>${st.txt}</b>`,`data-tab="termine"`)}
-  else h+=tile("","Nächster Termin","–",`<b style="color:var(--accent)">+ Termin planen</b>`,`data-act="mnew"`);
+    h+=row(w.cls,esc(svc.label.length>22?dueKind(svc.label):svc.label),svc.km?(ks?ks.txt:"bei "+kmf(svc.km)):"",dfmt(svc.date),st.txt,`data-tab="termine"`)}
+  else h+=row("","Service","noch keiner erfasst","–","",`data-tab="serviceheft"`);
+  if(other){const st=status(other.date);h+=row(st.cls,esc(other.label),"",dfmt(other.date),st.txt,`data-tab="termine"`)}
   const od=(v.damages||[]).filter(isOpenDmg);
-  h+=tile(od.length?"warn":"ok","Offene Schäden",String(od.length),od.length?esc(od.sort((a,b)=>b.date.localeCompare(a.date))[0].title):"alles erledigt",`data-tab="schaeden"`);
-  const s=stats(v);h+=tile("",`Kosten ${yr}`,eur0(s.byYear[yr]||0),`gesamt ${eur0(s.total)}`,`data-tab="belege"`);
-  const ls=lastService(v);
-  const chip=(l,val)=>val?`<button class="kchip" type="button" data-tab="steckbrief"><span>${l}</span>${esc(val)}</button>`:"";
-  const sp=k=>{const x=specVal(v,k);return x&&typeof x==="object"?x.v:x};
-  const tyre=sp("tyresF")&&sp("tyresR")&&sp("tyresF")!==sp("tyresR")?sp("tyresF")+" / "+sp("tyresR"):sp("tyresF")||sp("tyresR");
-  const chips=[chip("Öl",sp("oilSpec")||(ls&&ls.oil)),chip("Ölmenge",sp("oilQty")&&sp("oilQty")+" l"),chip("Reifen",tyre),chip("Motor",sp("engine")),chip("HSN/TSN",sp("hsn")&&sp("tsn")?sp("hsn")+" / "+sp("tsn"):""),chip("FIN",v.fin)].join("");
-  return `<div class="glance">${h}</div><div class="chips">${chips}${!sp("oilSpec")||!tyre?`<button class="kchip add" type="button" data-act="specedit">+ ${!sp("oilSpec")&&!tyre?"Öl und Reifen":!tyre?"Reifengröße":"Ölsorte"} eintragen</button>`:""}</div>`;
+  if(od.length) h+=row("warn",od.length===1?"Offener Schaden":`${od.length} offene Schäden`,esc(od.sort((a,b)=>b.date.localeCompare(a.date))[0].title),"","",`data-tab="schaeden"`);
+  return `<div class="glist">${h}</div>`;
 }
 function kmForm(v){
   openDrawer(`${dhead("Kilometerstand",v.name)}<form class="form" id="kmform" onsubmit="return false"><label for="k_km">Aktueller Stand</label><input id="k_km" type="number" inputmode="numeric" min="0" value="${esc(v.km||"")}" autofocus></form>
@@ -1674,12 +1660,13 @@ function overview(v){
   const s=stats(v), ds=dues(v), cats=CATS.filter(c=>s.byCat[c]), maxC=Math.max(1,...Object.values(s.byCat)), yrs=Object.keys(s.byYear).sort(), maxY=Math.max(1,...Object.values(s.byYear));
   const lastSvc=(()=>{const x=lastService(v);return x?{date:x.date,km:x.km,title:x.type||x.works,cat:"Service"}:null})();
   return `${glance(v)}
+  <details class="more"><summary>Verlauf und Kosten</summary>
   <div class="panel"><h2>Zeitleiste <span>zuletzt gemacht · als Nächstes</span></h2>${dashTimeline(v,ds)}
     <div class="row-actions"><button class="btn ghost sm" type="button" data-act="mnew">+ Termin planen</button><button class="btn ghost sm" type="button" data-act="dmnew">+ Schaden erfassen</button><button class="chip" type="button" data-tab="termine">Alle Termine</button><button class="chip" type="button" data-tab="belege">Alle Belege</button></div></div>
   ${(()=>{setTimeout(()=>sbFillCrops(),0);return lastServiceCard(v,true)})()}
   <div class="grid2"><div class="panel"><h2>Kilometerstand</h2>${kmChart(v)}</div>
     <div class="panel"><h2>Kosten pro Jahr</h2><div class="costline"><span>Gesamt <b>${eur0(s.total)}</b></span><span>Ø <b>${eur0(s.perYear)}</b> pro Jahr</span>${s.per100!=null?`<span><b>${eur(s.per100)}</b> pro 100 km</span>`:""}</div><div class="years">${yrs.map(y=>`<div class="ycol"><span class="yv">${Math.round(s.byYear[y]).toLocaleString("de-DE")}</span><div class="b" style="height:${Math.max(s.byYear[y]/maxY*78,2)}%"></div><span class="yl">${y}</span></div>`).join("")}</div>
-      <h2>Kosten nach Art</h2><div class="bars">${cats.map(c=>`<div class="bar-row"><span>${c}</span><div class="bar-track"><div class="bar-fill" style="width:${s.byCat[c]/maxC*100}%"></div></div><span class="amt">${eur0(s.byCat[c])}</span></div>`).join("")}</div></div></div>`;
+      <h2>Kosten nach Art</h2><div class="bars">${cats.map(c=>`<div class="bar-row"><span>${c}</span><div class="bar-track"><div class="bar-fill" style="width:${s.byCat[c]/maxC*100}%"></div></div><span class="amt">${eur0(s.byCat[c])}</span></div>`).join("")}</div></div></div></details>`;
 }
 function dashTimeline(v,ds){
   const past=[...v.docs].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,4).reverse();
