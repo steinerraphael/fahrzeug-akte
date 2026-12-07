@@ -81,6 +81,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,[t
 .panel h2 span{font-weight:400;font-size:12px;color:var(--muted)}
 .due-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 .due-row:first-child{border-top:0}
+.due-row.prow{grid-template-columns:auto minmax(0,1fr) auto}
+.pev{font-style:italic}
+.panel.pend{border-color:var(--warn,#d08700)}
 .due-ico{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-family:var(--f-display);font-weight:700;font-size:13px;color:#222}
 .due-ico.box{border-radius:6px;background:var(--surface-2);color:var(--fg)}
 .due-t{font-weight:500;font-size:14px}
@@ -1153,6 +1156,7 @@ function guessEngine(v){const s=v.specs||{};const c=+String(s.ccm||"").replace(/
   if(c>=1850&&c<1950) return "t5-19";if(c>=1950&&c<2100) return "t5-20";if(c>=2400&&c<2550) return "t5-25";if(c>=3100) return "t5-32";
   if(/2[.,]5/.test(t)) return "t5-25";if(/1[.,]9/.test(t)) return "t5-19";if(/2[.,]0|bitdi/.test(t)) return "t5-20";return /t5|transporter|multivan|caravelle|california/.test(t)?"t5-25":"other"}
 function planLast(v,it){
+  const pk=planPartKey(it),pp=pk&&v.parts&&v.parts[pk];if(pp&&pp.date) return {date:pp.date,km:pp.km,id:pp.docId,confirmed:true};
   const kws=String(it.kw||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);if(!kws.length) return null;
   const hit=d=>{const h=((d.title||"")+" "+(d.note||"")+" "+(d.text||"")).toLowerCase();return kws.some(k=>h.includes(k))};
   return [...v.docs].filter(d=>d.date&&hit(d)).sort((a,b)=>b.date.localeCompare(a.date))[0]||null;
@@ -1192,6 +1196,112 @@ function planRow(it){return `<div class="plrow" data-id="${esc(it.id)}"><label c
   <span class="plnum"><input class="pl_m" type="number" min="0" value="${esc(it.months||0)}"> Monate</span><span class="plnum"><input class="pl_k" type="number" min="0" step="1000" value="${esc(it.km||0)}"> km</span>
   <input class="pl_w" value="${esc(it.kw||"")}" placeholder="Stichwörter, mit Komma"><button class="btn danger sm" type="button" data-act="planrm">×</button>${it.note?`<span class="due-d plnote">${esc(it.note)}</span>`:""}</div>`}
 function readPlan(){return {engine:$("#pl_eng").value,items:[...document.querySelectorAll("#plrows .plrow")].map(r=>({id:r.dataset.id,on:r.querySelector(".pl_on").checked,label:r.querySelector(".pl_l").value.trim(),months:+r.querySelector(".pl_m").value||0,km:+r.querySelector(".pl_k").value||0,kw:r.querySelector(".pl_w").value.trim(),note:(r.querySelector(".plnote")||{}).textContent||""})).filter(x=>x.label)}}
+
+/* ===================== Zuletzt getauscht ===================== */
+/* Pro Teil zählt nur ein Beleg, der den Tausch ausdrücklich nennt (Wechsel-Wort oder Rechnungsposition mit Preis).
+   Prüfen, Nachfüllen, Empfehlungen und Kostenvoranschläge zählen nicht. Übernommen wird erst nach Bestätigung in der App. */
+const PARTS=[
+  ["oel","Motoröl",/ölwechsel|oelwechsel|ölservice|motor ?(?:öl|oel)/i],
+  ["oelfilter","Ölfilter",/(?:öl|oel)filter|(?:öl|oel)-filter/i],
+  ["luftfilter","Luftfilter",/luftfilter|luft-filter/i],
+  ["innenraum","Innenraumfilter",/innenraumfilter|pollenfilter|staubfilter|aktivkohlefilter/i],
+  ["kraftstoff","Kraftstofffilter",/kraftstoff-?filter|diesel-?filter|kraftstofffilter/i],
+  ["zahnriemen","Zahnriemen",/zahnriemen/i],
+  ["wasserpumpe","Wasserpumpe",/wasserpumpe|kühlmittelpumpe|kuehlmittelpumpe/i],
+  ["keilriemen","Keilrippenriemen",/keilrippenriemen|keilriemen|rippenriemen|poly-?v-?riemen/i],
+  ["bremsfl","Bremsflüssigkeit",/bremsfl(?:ü|ue|u)ssigkeit|bremsfl\./i],
+  ["belaegeV","Bremsbeläge vorn",null],["belaegeH","Bremsbeläge hinten",null],
+  ["scheibenV","Bremsscheiben vorn",null],["scheibenH","Bremsscheiben hinten",null],
+  ["zuendkerzen","Zündkerzen",/z(?:ü|ue)ndkerze/i],
+  ["gluehkerzen","Glühkerzen",/gl(?:ü|ue)hkerze/i],
+  ["getriebeoel","Getriebeöl",/getriebe ?(?:öl|oel)|\batf\b|dsg-?(?:öl|oel)/i],
+  ["kuehlmittel","Kühlmittel",/kühlmittel|kuehlmittel|frostschutz/i],
+  ["kupplung","Kupplung",/kupplungs?(?:satz|scheibe|kit)|kupplung (?:erneuert|gewechselt|getauscht|ersetzt)|kupplung\b.*\d+[.,]\d{2}/i],
+  ["batterie","Batterie",/starterbatterie|batterie/i],
+  ["wischer","Wischerblätter",/wischerbl|scheibenwischer/i],
+];
+const PART_LABEL=Object.fromEntries(PARTS.map(([k,l])=>[k,l]));
+const PART_EX=/wechsel|getauscht|tausch|erneuer|ersetz|ersatz|\bneu(?:e|en|er|es)?\b|montier|eingebaut|einbau|einsatz|satz\b|\bset\b|\bkit\b/i;
+const PART_CHECK=/prüf|pruef|kontroll|sichtprüf|i\.\s?o\.|in ordnung|gemessen|messen|nachgef(?:ü|ue)llt|nachf(?:ü|ue)ll|aufgef(?:ü|ue)llt|ergänz|reinig|ausgeblasen|getestet|\btest/i;
+const PART_NEG=/empfohl|empfehl|fällig|faellig|nächst|naechst|demnächst|angebot|kostenvoranschlag|sollte|erforderlich|abgelehnt|nicht |kein |ohne |verschlissen|grenzwert|mangel|undicht|beim nächsten|\balle \d|intervall/i;
+const PART_PRICE=/\d+[.,]\d{2}\s*(?:€|eur)?\s*$|\b\d+(?:[.,]\d+)?\s*(?:st|stk|stück|l|ltr|liter)\b/i;
+/* Serviceheft-Haken → Teile */
+const SB_PART={"Ölwechsel":["oel"],Zahnriemen:["zahnriemen"],"Bremsflüssigkeit":["bremsfl"],Luftfilter:["luftfilter"],Innenraumfilter:["innenraum"],Kraftstofffilter:["kraftstoff"],"Zündkerzen":["zuendkerzen"],"Getriebeöl":["getriebeoel"]};
+function partsInLine(line){
+  const out=[];const l=line.toLowerCase();
+  for(const [k,,re] of PARTS) if(re&&re.test(l)) out.push(k);
+  const axle=/\bhinten\b|\bha\b|hinterachse/i.test(l)?"H":/\bvorn|\bvorne\b|\bva\b|vorderachse/i.test(l)?"V":"";
+  const both=/vorn.*hinten|hinten.*vorn|\bva\b.*\bha\b/i.test(l);
+  const ax=k=>both?[k+"V",k+"H"]:[k+(axle||"V")];
+  if(/bremsbel(?:ä|ae|a)g|bremsklötz/i.test(l)) out.push(...ax("belaege"));
+  if(/bremsscheibe/i.test(l)) out.push(...ax("scheiben"));
+  return out;
+}
+function partFindings(v,d){
+  if(!d.date||["HU/AU","Versicherung","Steuer","Zulassung","Kauf/Verkauf"].includes(d.cat)) return [];
+  if(/kostenvoranschlag|angebot|\bkva\b/i.test((d.title||"")+" "+(d.text||"").slice(0,300))) return [];
+  const found={};
+  const add=(k,ev)=>{if(!found[k]) found[k]=ev};
+  if(d.stamp&&d.stamp.entryId){const e=sbOf(v).entries.find(x=>x.id===d.stamp.entryId);
+    if(e){for(const kd of (e.kinds||[])) for(const k of (SB_PART[kd]||[])) add(k,`Serviceheft: „${kd}“ angekreuzt`);
+      if(/mit ölwechsel|ölwechsel-service|longlife/i.test(e.serviceType||"")) add("oel",`Serviceheft: ${e.serviceType}`)}}
+  const lines=[d.title||"",...String(d.note||"").split(/\n/),...String(d.text||"").split(/\n/)].map(s=>s.replace(/\s+/g," ").trim()).filter(s=>s.length>2&&s.length<200);
+  for(const ln of lines){
+    const ks=partsInLine(ln);if(!ks.length) continue;
+    if(PART_NEG.test(ln)) continue;
+    const ex=PART_EX.test(ln)||/ölwechsel|oelwechsel/i.test(ln), price=PART_PRICE.test(ln), chk=PART_CHECK.test(ln);
+    if(ex||(price&&!chk)) for(const k of ks) add(k,ln);
+  }
+  return Object.entries(found).map(([k,ev])=>({key:k,ev}));
+}
+function partSuggestions(v){
+  const parts=v.parts||{},seen=v.partsSeen||{},best={};
+  for(const d of v.docs) for(const f of partFindings(v,d)){
+    if(seen[d.id+"|"+f.key]) continue;
+    const c=parts[f.key];if(c&&c.date>=d.date) continue;
+    const b=best[f.key];if(!b||d.date>b.d.date) best[f.key]={key:f.key,d,ev:f.ev};
+  }
+  return PARTS.map(([k])=>best[k]).filter(Boolean);
+}
+function partAge(p,v){
+  const y=(Date.now()-new Date(p.date).getTime())/(365.25*864e5);
+  const t=y<1?`vor ${Math.max(1,Math.round(y*12))} Mon.`:`vor ${y.toLocaleString("de-DE",{maximumFractionDigits:1})} J.`;
+  return t+(p.km&&v.km&&+v.km>=+p.km?` · ${kmf(+v.km-+p.km)} seither`:"");
+}
+function partsView(v){
+  const sug=partSuggestions(v),parts=v.parts||{};
+  const known=PARTS.filter(([k])=>parts[k]),unk=PARTS.filter(([k])=>!parts[k]);
+  let h="";
+  if(sug.length) h+=`<div class="panel pend"><h2>Neu erkannt <span>bitte bestätigen</span></h2>
+    ${sug.map(s=>{const c=parts[s.key];return `<div class="due-row prow"><span class="due-ico box">${esc(PART_LABEL[s.key].slice(0,2).toUpperCase())}</span><div style="min-width:0"><div class="due-t">${esc(PART_LABEL[s.key])}: ${dfmt(s.d.date)}${s.d.km?` bei ${kmf(s.d.km)}`:""}</div>
+      <div class="due-d">aus ${esc(s.d.title||s.d.cat)}${s.d.workshop?" · "+esc(s.d.workshop):""}${c?` · bisher ${dfmt(c.date)}`:" · bisher nichts eingetragen"}</div><div class="due-d pev">„${esc(s.ev.slice(0,120))}“</div></div>
+      <span class="acts"><button class="btn sm" type="button" data-act="pok" data-k="${s.key}" data-id="${s.d.id}">Übernehmen</button><button class="btn ghost sm" type="button" data-act="pno" data-k="${s.key}" data-id="${s.d.id}">Ablehnen</button><button class="btn ghost sm" type="button" data-act="open" data-id="${s.d.id}">Beleg</button></span></div>`}).join("")}
+    ${sug.length>1?`<div class="row-actions"><button class="btn ghost sm" type="button" data-act="pokall">Alle ${sug.length} übernehmen</button></div>`:""}
+    <p class="note">Vorschläge stammen nur aus Belegen, die den Tausch ausdrücklich nennen (z. B. „Luftfilter erneuert“ oder Rechnungsposition mit Preis). Erst nach „Übernehmen“ ändert sich das Datum.</p></div>`;
+  const row=([k,l])=>{const p=parts[k];const d=p&&p.docId&&v.docs.find(x=>x.id===p.docId);
+    return `<div class="due-row prow"><span class="due-ico box">${esc(l.slice(0,2).toUpperCase())}</span><div style="min-width:0"><div class="due-t">${esc(l)}</div>
+      <div class="due-d">${p?`${dfmt(p.date)}${p.km?` bei ${kmf(p.km)}`:""} · ${partAge(p,v)}`:"noch kein Wechsel belegt"}</div>${p?`<div class="due-d">${d?`Quelle: ${esc(d.title||d.cat)}${d.workshop?" · "+esc(d.workshop):""}`:"manuell eingetragen"}${p.note?" · "+esc(p.note):""}</div>`:""}</div>
+      <span class="acts">${d?`<button class="btn ghost sm" type="button" data-act="open" data-id="${d.id}">Beleg</button>`:""}<button class="btn ghost sm" type="button" data-act="pedit" data-k="${k}">${p?"Ändern":"Eintragen"}</button></span></div>`};
+  h+=`<div class="panel"><h2>Zuletzt getauscht <span>nur aus Belegen, von dir bestätigt</span></h2>
+    ${known.length?known.sort((a,b)=>parts[b[0]].date.localeCompare(parts[a[0]].date)).map(row).join(""):`<p class="note">Noch nichts bestätigt.${sug.length?" Oben warten Vorschläge.":" Sobald ein Beleg einen Tausch nennt, erscheint hier ein Vorschlag."}</p>`}
+    ${unk.length?`<details class="more"><summary>Weitere Teile (${unk.length}) ohne Eintrag</summary>${unk.map(row).join("")}</details>`:""}</div>`;
+  return h;
+}
+function partForm(v,k){
+  const p=(v.parts||{})[k]||{};
+  openDrawer(`${dhead("Zuletzt getauscht",PART_LABEL[k])}<form class="form" id="pform" onsubmit="return false" data-k="${k}">
+    <label for="p_date">Datum</label><input id="p_date" type="date" value="${esc(p.date||"")}">
+    <label for="p_km">km-Stand</label><input id="p_km" type="number" inputmode="numeric" min="0" value="${esc(p.km||"")}">
+    <label for="p_doc">Beleg</label><select id="p_doc"><option value="">ohne Beleg</option>${[...v.docs].filter(d=>d.date).sort((a,b)=>b.date.localeCompare(a.date)).map(d=>`<option value="${d.id}" ${d.id===p.docId?"selected":""}>${dfmt(d.date)} · ${esc((d.title||d.cat).slice(0,40))}</option>`).join("")}</select>
+    <label for="p_note">Notiz</label><input id="p_note" value="${esc(p.note||"")}"></form>
+  <div class="row-actions"><button class="btn" type="button" data-act="psave">Speichern</button><button class="btn ghost" type="button" data-act="close">Abbrechen</button>${p.date?`<button class="btn danger" type="button" data-act="pdel" style="margin-left:auto">Eintrag entfernen</button>`:""}</div>`,true);
+}
+function partAccept(x,key,docId){const d=x.docs.find(z=>z.id===docId);if(!d) return;x.parts=x.parts||{};x.partsSeen=x.partsSeen||{};
+  const ev=(partFindings(x,d).find(f=>f.key===key)||{}).ev||"";
+  if(!x.parts[key]||x.parts[key].date<=d.date) x.parts[key]={date:d.date,km:d.km||"",docId:d.id,ev:ev.slice(0,160),confirmed:todayISO()};
+  x.partsSeen[docId+"|"+key]="ok"}
+/* Wartungsplan: bestätigter Wechsel zählt vor der Stichwortsuche */
+function planPartKey(it){const s=(it.label+" "+(it.kw||"")).toLowerCase();for(const [k,,re] of PARTS) if(re&&re.test(s)) return k;return null}
 
 /* ===================== Garantie und Gewährleistung ===================== */
 function addMonthsExact(iso,n){const d=new Date(iso+"T00:00:00Z");const t=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+n,d.getUTCDate()));if(t.getUTCDate()!==d.getUTCDate()) t.setUTCDate(0);return t.toISOString().slice(0,10)}
@@ -1592,7 +1702,7 @@ function allView(){
 
 function vehicleView(v){
   const openD=(v.damages||[]).filter(isOpenDmg).length;
-  const tabs=[["uebersicht","Übersicht"],["termine","Termine"],["belege","Belege"],["serviceheft","Serviceheft"],["schaeden",`Schäden${openD?` (${openD} offen)`:""}`],["steckbrief","Steckbrief"],["verkauf","Verkaufsmappe"]];
+  const tabs=[["uebersicht","Übersicht"],["termine","Termine"],["belege","Belege"],["serviceheft","Serviceheft"],["wechsel",`Wechsel${partSuggestions(v).length?` (${partSuggestions(v).length} neu)`:""}`],["schaeden",`Schäden${openD?` (${openD} offen)`:""}`],["steckbrief","Steckbrief"],["verkauf","Verkaufsmappe"]];
   let h=`${inboxBanner()}
   <div class="head"><div class="headmain">${v.photoThumb?`<button class="vphoto" type="button" data-act="vphotoview" title="Fahrzeugfoto"><img src="${v.photoThumb}" alt="Foto ${esc(v.name)}"></button>`:""}<div style="display:flex;flex-direction:column;gap:6px;min-width:0">${plate(v.plate,"lg")}<h1>${esc(v.name)}</h1>${v.archived?`<span class="archtag">archiviert / verkauft</span>`:""}
     <div class="kmline"><b>${kmf(v.km)}</b><button class="linkbtn2" type="button" data-act="kmupd">km aktualisieren</button><button class="linkbtn2" type="button" data-act="vedit" style="color:var(--muted)">Bearbeiten</button>${v.photoThumb?"":`<button class="linkbtn2" type="button" data-act="vphoto" style="color:var(--muted)">Foto</button>`}</div></div></div>
@@ -1602,6 +1712,7 @@ function vehicleView(v){
   if(ui.tab==="termine") h+=termine(v);
   if(ui.tab==="belege") h+=belege(v);
   if(ui.tab==="serviceheft") h+=serviceheft(v);
+  if(ui.tab==="wechsel") h+=partsView(v);
   if(ui.tab==="schaeden") h+=schaeden(v);
   if(ui.tab==="steckbrief") h+=steckbrief(v);
   if(ui.tab==="verkauf") h+=verkauf(v);
@@ -1646,6 +1757,8 @@ function glance(v){
     h+=row(w.cls,esc(svc.label.length>22?dueKind(svc.label):svc.label),svc.km?(ks?ks.txt:"bei "+kmf(svc.km)):"",dfmt(svc.date),st.txt,`data-tab="termine"`)}
   else h+=row("","Service","noch keiner erfasst","–","",`data-tab="serviceheft"`);
   if(other){const st=status(other.date);h+=row(st.cls,esc(other.label),"",dfmt(other.date),st.txt,`data-tab="termine"`)}
+  const ps=partSuggestions(v);
+  if(ps.length) h+=row("warn",ps.length===1?"Wechsel erkannt":`${ps.length} Wechsel erkannt`,"bitte bestätigen: "+esc(ps.map(x=>PART_LABEL[x.key]).join(", ")),"","",`data-tab="wechsel"`);
   const od=(v.damages||[]).filter(isOpenDmg);
   if(od.length) h+=row("warn",od.length===1?"Offener Schaden":`${od.length} offene Schäden`,esc(od.sort((a,b)=>b.date.localeCompare(a.date))[0].title),"","",`data-tab="schaeden"`);
   return `<div class="glist">${h}</div>`;
@@ -1966,9 +2079,10 @@ async function saveReview(){
   }
   ui.vid=f.vid;
   await scanInbox();
-  if(reviewCtx.doc){closeDrawer();render();toast("Gespeichert.")}
-  else if(!reviewCtx.file){closeDrawer();render();toast("Eintrag gespeichert.")}
-  else{toast("In Akte übernommen.");render();nextInQueue()}
+  const pn=(()=>{const x=V(f.vid);return x?partSuggestions(x).length:0})(),ph=pn?` ${pn===1?"1 Wechsel":pn+" Wechsel"} erkannt, bitte unter „Wechsel“ bestätigen.`:"";
+  if(reviewCtx.doc){closeDrawer();render();toast("Gespeichert."+ph)}
+  else if(!reviewCtx.file){closeDrawer();render();toast("Eintrag gespeichert."+ph)}
+  else{toast("In Akte übernommen."+ph);render();nextInQueue()}
 }
 function addDefectDamages(a,f,docId){
   const v=a.vehicles.find(x=>x.id===f.vid);if(!v) return;v.damages=v.damages||[];
@@ -2162,6 +2276,13 @@ document.addEventListener("click",async e=>{
     case "planrm": b.closest(".plrow").remove();return;
     case "plansave": {const pl=readPlan(),vid=v.id;await mutate(a=>{a.vehicles.find(z=>z.id===vid).plan=pl});closeDrawer();render();toast("Wartungsplan gespeichert.");return}
     case "plandel": {const vid=v.id;await mutate(a=>{delete a.vehicles.find(z=>z.id===vid).plan});closeDrawer();render();toast("Wartungsplan entfernt.");return}
+    case "pok": {const k=b.dataset.k,id=b.dataset.id,vid=v.id;await mutate(a=>partAccept(a.vehicles.find(z=>z.id===vid),k,id));render();toast(PART_LABEL[k]+" übernommen.");return}
+    case "pokall": {const vid=v.id,list=partSuggestions(v).map(x=>[x.key,x.d.id]);await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);for(const [k,id] of list) partAccept(x,k,id)});render();toast(list.length+" Wechsel übernommen.");return}
+    case "pno": {const k=b.dataset.k,id=b.dataset.id,vid=v.id;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.partsSeen=x.partsSeen||{};x.partsSeen[id+"|"+k]="no"});render();toast("Abgelehnt. Der Vorschlag kommt nicht wieder.");return}
+    case "pedit": return partForm(v,b.dataset.k);
+    case "psave": {const k=$("#pform").dataset.k,date=$("#p_date").value;if(!date){toast("Bitte Datum eingeben.");return}const km=+$("#p_km").value||"",docId=$("#p_doc").value,note=$("#p_note").value.trim(),vid=v.id;
+      await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.parts=x.parts||{};x.parts[k]={date,km,docId,note,manual:true,confirmed:todayISO()};if(docId){x.partsSeen=x.partsSeen||{};x.partsSeen[docId+"|"+k]="ok"}});closeDrawer();render();toast("Gespeichert.");return}
+    case "pdel": {const k=$("#pform").dataset.k,vid=v.id;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);if(x.parts) delete x.parts[k]});closeDrawer();render();toast("Eintrag entfernt.");return}
     case "plandone": return entryForm({cat:"Wartung",title:b.dataset.label,date:todayISO()});
     case "calon": {try{await requestCalToken();LS.set("fa.calon","1");await calSync(false)}catch(e){toast(e.message)}if($("#calbox")) $("#calbox").outerHTML=calBox();return}
     case "caloff": LS.set("fa.calon",null);toast("Kalender-Abgleich aus. Bereits eingetragene Termine bleiben im Kalender.");$("#calbox").outerHTML=calBox();return;
