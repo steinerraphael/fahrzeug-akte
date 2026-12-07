@@ -1770,12 +1770,68 @@ let queue=[];
 function pickFiles(camera){
   const act=activeVehicles();
   if(!akte.vehicles.length){toast("Bitte zuerst ein Fahrzeug anlegen.");vehicleForm(null);return}
-  const i=document.createElement("input");i.type="file";
-  if(camera){i.accept="image/*";i.setAttribute("capture","environment")}else{i.multiple=true;i.accept=".pdf,application/pdf,image/*"}
-  i.style.display="none";document.body.appendChild(i);
-  i.onchange=()=>{const fs=[...i.files];i.remove();if(fs.length) enqueue(fs.map(f=>({name:f.name,file:f})))};
-  i.click();
   if(!act.length) toast("Hinweis: alle Fahrzeuge sind archiviert.");
+  collect=[];collectAdd(camera);
+}
+/* Mehrseitige Belege: Seiten (Fotos und PDFs gemischt) sammeln, dann als ein Dokument analysieren */
+let collect=[];
+function collectAdd(camera){
+  const i=document.createElement("input");i.type="file";
+  if(camera){i.accept="image/*";i.setAttribute("capture","environment")}else{i.multiple=true;i.accept=".pdf,application/pdf,image/*,.heic,.heif"}
+  i.style.display="none";document.body.appendChild(i);
+  i.onchange=async()=>{const fs=[...i.files];i.remove();if(!fs.length) return;
+    for(const f of fs){const it={id:uid(),file:f,name:f.name,pdf:/pdf/i.test(f.type)||/\.pdf$/i.test(f.name),pages:1,thumb:""};collect.push(it);
+      try{if(it.pdf){await initPdf();const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;it.pages=pdf.numPages;it.thumb=(await renderPdfPage(pdf,1,.5)).toDataURL("image/jpeg",.7)}
+        else{const pf=await prepImage(f);it.file=pf;it.thumb=URL.createObjectURL(pf)}}catch(e){it.err=e.message}}
+    collectView();};
+  i.click();
+}
+const collectPages=()=>collect.reduce((n,x)=>n+x.pages,0);
+function collectView(){
+  if(!collect.length){closeDrawer();render();return}
+  const n=collectPages();
+  openDrawer(`${dhead("Beleg scannen",`${n} ${n===1?"Seite":"Seiten"}`)}
+    <div class="sbpages">${collect.map((x,i)=>`<div class="sbpage prep">${x.thumb?`<img src="${x.thumb}" alt="Teil ${i+1}">`:`<div class="note" style="height:150px;display:flex;align-items:center">${esc(x.err||"keine Vorschau")}</div>`}<span>${x.pdf?`PDF · ${x.pages} ${x.pages===1?"Seite":"Seiten"}`:"Foto"}</span><span class="acts">${i?`<button class="btn ghost sm" type="button" data-act="colup" data-i="${i}" aria-label="Nach vorne">←</button>`:""}<button class="btn danger sm" type="button" data-act="colrm" data-i="${i}" aria-label="Entfernen">×</button></span></div>`).join("")}</div>
+    <p class="note">Alle Seiten werden als <b>ein</b> Dokument gelesen und gespeichert. Reihenfolge mit ← ändern.</p>
+    <div class="row-actions"><button class="btn" type="button" data-act="colgo">Analysieren starten</button><button class="btn ghost" type="button" data-act="colcam">${ICON.cam}Weitere Seite scannen</button><button class="btn ghost" type="button" data-act="colfile">${ICON.file}Datei / PDF hinzufügen</button>
+    ${collect.length>1?`<button class="btn ghost" type="button" data-act="colsep">Jede Datei einzeln einlesen</button>`:""}</div>`);
+}
+function collectGo(separate){
+  const c=collect;collect=[];if(!c.length) return;
+  if(separate||c.length===1){closeDrawer();enqueue(c.map(x=>({name:x.name,file:x.file})));return}
+  const name=`Beleg-${c.length}-Teile-${todayISO()}.pdf`;
+  closeDrawer();enqueue([{name,parts:c.map(x=>x.file)}]);
+}
+/* mehrere Teile → ein Bild-PDF (ohne Bibliothek); Fotos werden gedreht wie angezeigt, PDF-Seiten gerendert */
+async function partsToPdf(parts,name){
+  const imgs=[];const add=async(src)=>{const w=src.width||src.naturalWidth,h=src.height||src.naturalHeight,k=Math.min(1,2200/Math.max(w,h));
+    const c=document.createElement("canvas");c.width=Math.round(w*k);c.height=Math.round(h*k);const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(src,0,0,c.width,c.height);
+    const b=await new Promise(r=>c.toBlob(r,"image/jpeg",.85));imgs.push({bytes:new Uint8Array(await b.arrayBuffer()),w:c.width,h:c.height})};
+  for(const f of parts){
+    if(/pdf/i.test(f.type)||/\.pdf$/i.test(f.name||"")){await initPdf();const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;for(let i=1;i<=pdf.numPages;i++) await add(await renderPdfPage(pdf,i,2.2))}
+    else{let src;try{src=await createImageBitmap(f)}catch(e){src=new Image();src.src=URL.createObjectURL(f);await src.decode()}await add(src)}
+  }
+  const enc=new TextEncoder();const out=[];let len=0;const offs=[];const push=x=>{const b=typeof x==="string"?enc.encode(x):x;out.push(b);len+=b.length};const obj=n=>{offs[n]=len;push(`${n} 0 obj\n`)};
+  const N=imgs.length;push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  obj(1);push("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+  obj(2);push(`<< /Type /Pages /Count ${N} /Kids [${imgs.map((_,i)=>`${3+i*3} 0 R`).join(" ")}] >>\nendobj\n`);
+  imgs.forEach((im,i)=>{const pw=595,ph=Math.round(595*im.h/im.w);const P=3+i*3,C=P+1,I=P+2;const cs=`q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;
+    obj(P);push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${I} 0 R >> >> /Contents ${C} 0 R >>\nendobj\n`);
+    obj(C);push(`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream\nendobj\n`);
+    obj(I);push(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>\nstream\n`);push(im.bytes);push("\nendstream\nendobj\n")});
+  const total=3+N*3;const xref=len;let x=`xref\n0 ${total}\n0000000000 65535 f \n`;for(let n=1;n<total;n++) x+=String(offs[n]).padStart(10,"0")+" 00000 n \n";
+  push(x+`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new File(out,name,{type:"application/pdf"});
+}
+/* jeden Teil einzeln erkennen (PDF-Text bleibt erhalten), Text zusammenführen */
+async function extractParts(parts){
+  let text="",preview=null,qr=[],methods=new Set();
+  for(let i=0;i<parts.length;i++){
+    const st=$("#stx");if(st) st.textContent=`Teil ${i+1} von ${parts.length} wird auf diesem Gerät erkannt …`;
+    const r=await extract(await prepImage(parts[i]));
+    text+=(i?"\n\n":"")+r.text;if(!preview) preview=r.preview;qr.push(...(r.qr||[]));methods.add(r.method);
+  }
+  return {text,preview,qr:[...new Set(qr)],method:[...methods].join(" + ")+` · ${parts.length} Teile`};
 }
 function enqueue(items){queue.push(...items);if(!$("#ov")) nextInQueue()}
 async function nextInQueue(){
@@ -1787,11 +1843,12 @@ async function nextInQueue(){
   ocrProgress=p=>{const e=$("#pg");if(e)e.style.width=Math.round(p*100)+"%"};
   let file,res;
   try{
+    if(item.parts&&!item.file){const st=$("#stx");if(st) st.textContent="Seiten werden zu einem PDF zusammengefügt …";item.file=await partsToPdf(item.parts,item.name)}
     file=item.file||await store.getFile(join("Eingang",item.name));
     item.hash=item.hash||await fileHash(file);
     const dup=!item.force&&findDup(d=>d.hash&&d.hash===item.hash);
     if(dup){dupItem=item;showDup(item,dup);return}
-    file=await prepImage(file);res=await extract(file)}
+    if(item.parts) res=await extractParts(item.parts);else{file=await prepImage(file);res=await extract(file)}}
   catch(err){
     openDrawer(`${dhead("Fehler",item.name)}<div class="warnbox">${esc(err.message)}</div><div class="row-actions"><button class="btn" type="button" data-act="qnext">Weiter</button>${file?`<button class="btn ghost" type="button" data-act="qmanual">Ohne Texterkennung erfassen</button>`:""}</div>`);
     reviewCtx={item,file,res:{text:"",preview:null},p:{cat:"Sonstiges",date:todayISO(),next:[],unsure:{}}};return;
@@ -2065,7 +2122,13 @@ document.addEventListener("click",async e=>{
     case "vdel":
       if(b.dataset.armed!=="1"){b.dataset.armed="1";b.textContent="Wirklich löschen? Belegdateien bleiben im Ordner.";return}
       {const id=$("#vform").dataset.id;await mutate(x=>{x.vehicles=x.vehicles.filter(y=>y.id!==id)});ui.vid=defaultVid();closeDrawer();render();return}
-    case "close": closeDrawer();if(queue.length){queue=[]}render();return;
+    case "close": closeDrawer();collect=[];if(queue.length){queue=[]}render();return;
+    case "colcam": return collectAdd(true);
+    case "colfile": return collectAdd(false);
+    case "colrm": collect.splice(+b.dataset.i,1);return collectView();
+    case "colup": {const i=+b.dataset.i;[collect[i-1],collect[i]]=[collect[i],collect[i-1]];return collectView()}
+    case "colgo": return collectGo(false);
+    case "colsep": return collectGo(true);
     case "camera": return pickFiles(true);
     case "upload": return pickFiles(false);
     case "rescan": await scanInbox();render();toast(inboxFiles.length?`${inboxFiles.length} Dateien im Eingang.`:"Eingang ist leer.");return;
