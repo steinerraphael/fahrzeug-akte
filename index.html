@@ -83,6 +83,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,[t
 .due-row:first-child{border-top:0}
 .due-row.prow{grid-template-columns:auto minmax(0,1fr) auto}
 .pev{font-style:italic}
+.olderhint{color:var(--warn);font-weight:550}
 .panel.pend{border-color:var(--warn,#d08700)}
 .due-ico{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-family:var(--f-display);font-weight:700;font-size:13px;color:#222}
 .due-ico.box{border-radius:6px;background:var(--surface-2);color:var(--fg)}
@@ -1568,10 +1569,28 @@ function dueMap(v){
     for(const [k,arr] of Object.entries(byKind)){
       let n=arr[0];
       if(arr.length>1) n=k==="HU / AU"?[...arr].sort((a,b)=>Math.abs(monthsBetween(d.date,a.date)-24)-Math.abs(monthsBetween(d.date,b.date)-24))[0]:[...arr].sort((a,b)=>a.date.localeCompare(b.date))[0];
-      const c=map[k];if(!c||d.date>c.from) map[k]={label:k==="HU / AU"?"HU / AU":n.label,date:n.date,km:n.km,from:d.date,src:`${d.cat} vom ${dfmt(d.date)}`,alts:arr.length>1?arr.filter(x=>x!==n):null};
+      const c=map[k];if(!c||(d.date||"")>(c.from||"")) map[k]={label:k==="HU / AU"?"HU / AU":n.label,date:n.date,km:n.km,from:d.date,src:`${d.cat} vom ${dfmt(d.date)}`,alts:arr.length>1?arr.filter(x=>x!==n):null};
     }
   }
+  /* Ältere Belege überschreiben nichts: Eine Frist entfällt, wenn ein neuerer Beleg die Arbeit selbst belegt
+     (z. B. alter „nächster Ölwechsel“, aber danach eine Inspektion mit Ölwechsel). */
+  for(const k of Object.keys(map)){const w=DUE_WORK[k];if(w&&v.docs.some(d=>d.date&&d.date>(map[k].from||"")&&w(d))) delete map[k]}
   return map;
+}
+const DUE_WORK={
+  "HU / AU":d=>d.cat==="HU/AU"&&!isFollowDoc(d),
+  "Inspektion":d=>d.cat==="Inspektion"||/inspektion|service/i.test(d.title||""),
+  "Ölwechsel":d=>d.cat==="Inspektion"||/ölwechsel|oelwechsel|ölservice|inspektion|service/i.test(d.title||""),
+  "Zahnriemen + Wasserpumpe":d=>/zahnriemen/i.test(d.title||""),
+  "Bremsflüssigkeit":d=>/bremsfl/i.test(d.title||"")};
+/* Hinweis im Datenblatt: Termine aus einem älteren Beleg ersetzen keine neueren */
+function olderDocHint(vid,date,next){
+  const v=vid&&V(vid);if(!v||!date) return "";
+  const map=dueMap(v);const kinds=[...new Set((next||[]).filter(n=>n.date).map(n=>dueKind(n.label)))];
+  const keep=kinds.map(k=>map[k]).filter(c=>c&&c.from&&c.from>date);
+  const newer=v.docs.some(d=>d.date&&d.date>date&&d.next&&d.next.length);
+  if(!keep.length&&!(newer&&kinds.length)) return "";
+  return `<p class="note olderhint">Älterer Beleg: Termine daraus ersetzen keine aktuelleren.${keep.length?` Es bleibt bei ${keep.map(c=>`${esc(c.label)} ${dfmt(c.date)} (aus ${esc(c.src)})`).join(", ")}.`:""}</p>`;
 }
 /* Wiedervorführung / Nachprüfung gilt als erledigt, sobald danach ein HU-Beleg oder ein Nachkontroll-Beleg existiert */
 const FOLLOW=/nachkontroll|nach-?pr[üu]fung|nachuntersuch|wiedervorf[üu]hr|nachschau/i;
@@ -2010,7 +2029,7 @@ function reviewForm(ctx){
       <div class="nextrows" id="defbox" ${p.cat==="HU/AU"||(p.defects&&p.defects.length)?"":"hidden"}><span class="label">Mängel und Hinweise aus dem Bericht</span><div id="defrows"></div><button class="btn ghost sm" type="button" data-act="defadd" style="align-self:flex-start">+ Mangel</button>
       <p class="note">Angehakte Mängel werden als offener Schaden angelegt, damit du die Reparatur später verknüpfen kannst. Bei erheblichen Mängeln ist eine Nachprüfung innerhalb eines Monats nötig.</p></div>
       <div class="nextrows"><span class="label">Nächste Termine aus diesem Beleg</span><div id="nrows"></div><button class="btn ghost sm" type="button" data-act="nadd" style="align-self:flex-start">+ Termin</button>
-      <p class="note">Bezeichnung · fällig am · oder bei km. Geschätzte Werte (z. B. HU + 24 Monate) bitte mit dem Beleg abgleichen.</p></div>
+      <p class="note">Bezeichnung · fällig am · oder bei km. Geschätzte Werte (z. B. HU + 24 Monate) bitte mit dem Beleg abgleichen.</p><div id="olderhint">${olderDocHint(vid,p.date,p.next)}</div></div>
     </form>
     ${res&&res.text?`<details><summary>Erkannter Text (${esc(res.method||"")})</summary><pre>${esc(res.text.slice(0,6000))}</pre></details>`:""}
     <div class="row-actions"><button class="btn" type="button" data-act="dsave">${edit||noFile(ctx)?"Speichern":"In Akte übernehmen"}</button>
@@ -2211,6 +2230,9 @@ async function shareSale(dir){
 }
 
 /* ===================== Ereignisse ===================== */
+document.addEventListener("change",e=>{const t=e.target;if(!$("#olderhint")||!(t.id==="d_date"||t.id==="d_v"||(t.closest&&t.closest("#nrows")))) return;
+  const next=[...document.querySelectorAll("#nrows .nextrow")].map(r=>({label:r.querySelector(".n_l").value.trim(),date:r.querySelector(".n_d").value}));
+  $("#olderhint").innerHTML=olderDocHint($("#d_v")&&$("#d_v").value,$("#d_date").value,next)});
 document.addEventListener("click",async e=>{
   if(e.target.id==="ov"){closeDrawer();queue=[];return}
   const b=e.target.closest("[data-v],[data-tab],[data-filter],[data-act]");if(!b)return;
