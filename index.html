@@ -1702,7 +1702,7 @@ function allView(){
 
 function vehicleView(v){
   const openD=(v.damages||[]).filter(isOpenDmg).length;
-  const tabs=[["uebersicht","Übersicht"],["termine","Termine"],["belege","Belege"],["serviceheft","Serviceheft"],["wechsel",`Wechsel${partSuggestions(v).length?` (${partSuggestions(v).length} neu)`:""}`],["schaeden",`Schäden${openD?` (${openD} offen)`:""}`],["steckbrief","Steckbrief"],["verkauf","Verkaufsmappe"]];
+  const tabs=[["uebersicht","Übersicht"],["termine","Termine"],["belege","Belege"],["serviceheft",`Serviceheft${partSuggestions(v).length?` (${partSuggestions(v).length} neu)`:""}`],["schaeden",`Schäden${openD?` (${openD} offen)`:""}`],["steckbrief","Steckbrief"],["verkauf","Verkaufsmappe"]];
   let h=`${inboxBanner()}
   <div class="head"><div class="headmain">${v.photoThumb?`<button class="vphoto" type="button" data-act="vphotoview" title="Fahrzeugfoto"><img src="${v.photoThumb}" alt="Foto ${esc(v.name)}"></button>`:""}<div style="display:flex;flex-direction:column;gap:6px;min-width:0">${plate(v.plate,"lg")}<h1>${esc(v.name)}</h1>${v.archived?`<span class="archtag">archiviert / verkauft</span>`:""}
     <div class="kmline"><b>${kmf(v.km)}</b><button class="linkbtn2" type="button" data-act="kmupd">km aktualisieren</button><button class="linkbtn2" type="button" data-act="vedit" style="color:var(--muted)">Bearbeiten</button>${v.photoThumb?"":`<button class="linkbtn2" type="button" data-act="vphoto" style="color:var(--muted)">Foto</button>`}</div></div></div>
@@ -1711,8 +1711,7 @@ function vehicleView(v){
   if(ui.tab==="uebersicht") h+=overview(v);
   if(ui.tab==="termine") h+=termine(v);
   if(ui.tab==="belege") h+=belege(v);
-  if(ui.tab==="serviceheft") h+=serviceheft(v);
-  if(ui.tab==="wechsel") h+=partsView(v);
+  if(ui.tab==="serviceheft"){const n=partSuggestions(v).length;h+=`<div class="filters">${[["heft","Serviceheft"],["wechsel",`Zuletzt getauscht${n?` (${n} neu)`:""}`]].map(([k,l])=>`<button class="chip" type="button" data-act="sbsub" data-s="${k}" aria-pressed="${(ui.sbSub||"heft")===k}">${l}</button>`).join("")}</div>`+(ui.sbSub==="wechsel"?partsView(v):serviceheft(v))}
   if(ui.tab==="schaeden") h+=schaeden(v);
   if(ui.tab==="steckbrief") h+=steckbrief(v);
   if(ui.tab==="verkauf") h+=verkauf(v);
@@ -1758,7 +1757,7 @@ function glance(v){
   else h+=row("","Service","noch keiner erfasst","–","",`data-tab="serviceheft"`);
   if(other){const st=status(other.date);h+=row(st.cls,esc(other.label),"",dfmt(other.date),st.txt,`data-tab="termine"`)}
   const ps=partSuggestions(v);
-  if(ps.length) h+=row("warn",ps.length===1?"Wechsel erkannt":`${ps.length} Wechsel erkannt`,"bitte bestätigen: "+esc(ps.map(x=>PART_LABEL[x.key]).join(", ")),"","",`data-tab="wechsel"`);
+  if(ps.length) h+=row("warn",ps.length===1?"Wechsel erkannt":`${ps.length} Wechsel erkannt`,"bitte bestätigen: "+esc(ps.map(x=>PART_LABEL[x.key]).join(", ")),"","",`data-act="gowechsel"`);
   const od=(v.damages||[]).filter(isOpenDmg);
   if(od.length) h+=row("warn",od.length===1?"Offener Schaden":`${od.length} offene Schäden`,esc(od.sort((a,b)=>b.date.localeCompare(a.date))[0].title),"","",`data-tab="schaeden"`);
   return `<div class="glist">${h}</div>`;
@@ -2079,7 +2078,7 @@ async function saveReview(){
   }
   ui.vid=f.vid;
   await scanInbox();
-  const pn=(()=>{const x=V(f.vid);return x?partSuggestions(x).length:0})(),ph=pn?` ${pn===1?"1 Wechsel":pn+" Wechsel"} erkannt, bitte unter „Wechsel“ bestätigen.`:"";
+  const pn=(()=>{const x=V(f.vid);return x?partSuggestions(x).length:0})(),ph=pn?` ${pn===1?"1 Wechsel":pn+" Wechsel"} erkannt, bitte unter Serviceheft › Zuletzt getauscht bestätigen.`:"";
   if(reviewCtx.doc){closeDrawer();render();toast("Gespeichert."+ph)}
   else if(!reviewCtx.file){closeDrawer();render();toast("Eintrag gespeichert."+ph)}
   else{toast("In Akte übernommen."+ph);render();nextInQueue()}
@@ -2279,6 +2278,8 @@ document.addEventListener("click",async e=>{
     case "pok": {const k=b.dataset.k,id=b.dataset.id,vid=v.id;await mutate(a=>partAccept(a.vehicles.find(z=>z.id===vid),k,id));render();toast(PART_LABEL[k]+" übernommen.");return}
     case "pokall": {const vid=v.id,list=partSuggestions(v).map(x=>[x.key,x.d.id]);await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);for(const [k,id] of list) partAccept(x,k,id)});render();toast(list.length+" Wechsel übernommen.");return}
     case "pno": {const k=b.dataset.k,id=b.dataset.id,vid=v.id;await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.partsSeen=x.partsSeen||{};x.partsSeen[id+"|"+k]="no"});render();toast("Abgelehnt. Der Vorschlag kommt nicht wieder.");return}
+    case "sbsub": ui.sbSub=b.dataset.s;render();return;
+    case "gowechsel": ui.tab="serviceheft";ui.sbSub="wechsel";render();return;
     case "pedit": return partForm(v,b.dataset.k);
     case "psave": {const k=$("#pform").dataset.k,date=$("#p_date").value;if(!date){toast("Bitte Datum eingeben.");return}const km=+$("#p_km").value||"",docId=$("#p_doc").value,note=$("#p_note").value.trim(),vid=v.id;
       await mutate(a=>{const x=a.vehicles.find(z=>z.id===vid);x.parts=x.parts||{};x.parts[k]={date,km,docId,note,manual:true,confirmed:todayISO()};if(docId){x.partsSeen=x.partsSeen||{};x.partsSeen[docId+"|"+k]="ok"}});closeDrawer();render();toast("Gespeichert.");return}
