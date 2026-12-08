@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Fahrzeug-Akte</title>
 <meta name="description" content="Wartung, Inspektion, HU und Kosten deiner Fahrzeuge. Daten bleiben in deinem Google Drive.">
-<meta name="theme-color" content="#2563eb">
+<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141516" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Fahrzeug-Akte">
@@ -425,6 +426,88 @@ td{border-bottom:1px solid var(--line-2)}
   .headmain{flex-direction:row;align-items:center;gap:12px}.vphoto{width:64px;height:64px;border-radius:12px}
   .head h1{font-size:22px}.plate.lg{font-size:20px}.grow{padding:13px 14px}
 }
+/* ===== Schlichtes Design (v3): ruhige Farben, responsiv ===== */
+:root{
+  --bg:#f6f6f4; --surface:#ffffff; --surface-2:#f1f1ee; --line:#e2e2de; --line-2:#ebebe7;
+  --fg:#1d1e20; --muted:#6a6d72; --accent:#3d5a73; --accent-2:#3d5a73; --accent-soft:#eaeef2; --on-accent:#fff;
+  --ok:#3f7a57; --ok-bg:#ebf2ed; --warn:#98651f; --warn-bg:#f6efe4; --crit:#ab4a40; --crit-bg:#f6e9e7;
+  --r:12px; --r-sm:8px;
+  --sh:0 1px 2px rgba(20,20,20,.04); --sh-lg:0 10px 30px rgba(20,20,20,.12);
+  --glass:rgba(246,246,244,.88);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#141516; --surface:#1b1c1e; --surface-2:#232427; --line:#2f3134; --line-2:#27292c;
+  --fg:#e7e7e5; --muted:#9a9ca0; --accent:#9db3c7; --accent-2:#9db3c7; --accent-soft:#232c34; --on-accent:#121a21;
+  --ok:#8bbb9c; --ok-bg:#1c2821; --warn:#d0a764; --warn-bg:#2b2519; --crit:#d68a81; --crit-bg:#30201e;
+  --sh:none; --sh-lg:0 14px 40px rgba(0,0,0,.45); --glass:rgba(20,21,22,.88)}}
+:root[data-theme="dark"]{
+  --bg:#141516; --surface:#1b1c1e; --surface-2:#232427; --line:#2f3134; --line-2:#27292c;
+  --fg:#e7e7e5; --muted:#9a9ca0; --accent:#9db3c7; --accent-2:#9db3c7; --accent-soft:#232c34; --on-accent:#121a21;
+  --ok:#8bbb9c; --ok-bg:#1c2821; --warn:#d0a764; --warn-bg:#2b2519; --crit:#d68a81; --crit-bg:#30201e;
+  --sh:none; --sh-lg:0 14px 40px rgba(0,0,0,.45); --glass:rgba(20,21,22,.88)}
+/* keine Verläufe, kaum Schatten */
+.topbar{border-bottom:1px solid var(--line-2);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.brand{font-size:17px;font-weight:650;letter-spacing:-.01em}
+.brand::before{width:20px;height:20px;border-radius:6px;background:var(--fg);box-shadow:none}
+.lock{background:var(--surface-2);color:var(--muted);font-weight:550}
+.btn{background:var(--accent);box-shadow:none;border-radius:10px;font-weight:600}
+.btn:hover{filter:brightness(1.08)}
+.btn.ghost{box-shadow:none}
+.btn.sm{border-radius:8px}
+.fab{background:var(--accent);border-radius:18px;width:58px;height:58px;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.bar-fill{background:var(--accent)}
+.ycol .b{background:var(--accent);opacity:.8;border-radius:6px 6px 2px 2px}
+.tl-now::after{background:var(--accent);opacity:.35}
+.tl-now::before{box-shadow:none}
+.cat{background:var(--surface-2);color:var(--muted);font-weight:600}
+.chip[aria-pressed="true"]{background:var(--fg);border-color:var(--fg);color:var(--bg)}
+.chipchk input:checked+span{background:var(--fg);border-color:var(--fg);color:var(--bg)}
+.panel,.kpi,.tablewrap,.dcard,.choice .opt,.glist{box-shadow:none;border-color:var(--line)}
+button.kpi:hover{transform:none;box-shadow:none;border-color:var(--muted)}
+.vbtn[aria-current="true"]{box-shadow:none;border-color:var(--line)}
+.tab[aria-selected="true"]{box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.plate{box-shadow:none}
+.choice .opt.main{box-shadow:none}
+.sbchoice .sbopt.main{box-shadow:none}
+.lastsvc{border-color:var(--line)}
+.head h1{font-weight:700;letter-spacing:-.02em}
+.drawer{border-radius:16px 0 0 16px}
+.overlay{background:rgba(10,10,12,.4)}
+/* Breite Bildschirme */
+@media (min-width:1400px){.wrap{max-width:1180px}.app{grid-template-columns:280px 1fr}}
+/* Tablet + Handy: Fahrzeugleiste kompakt */
+@media (max-width:820px){
+  .side{padding:8px 16px 4px;gap:8px;align-items:center}
+  .vbtn{flex-direction:row;align-items:center;gap:8px;min-width:0;padding:6px 10px;border-radius:999px;border:1px solid var(--line)}
+  .vbtn .plate{font-size:13px}
+  .vbtn .vname{font-size:13px;white-space:nowrap}
+  .vbtn.all .vname{font-size:13px}
+  .vbtn[aria-current="true"]{border-color:var(--fg)}
+  .addv{min-width:0;padding:6px 12px;border-radius:999px;font-size:13px}
+  .side .vthumb{display:none}
+  .main{padding-top:14px}
+  .tabs{flex-wrap:wrap;overflow:visible;align-self:stretch}
+}
+/* Handy */
+@media (max-width:600px){
+  .topbar{flex-wrap:nowrap;padding-top:calc(8px + var(--sat));padding-bottom:8px}
+  .brand{font-size:16px;white-space:nowrap}
+  .brand::before{display:none}
+  .folder{flex-wrap:nowrap;gap:6px;justify-content:flex-end}
+  .folder .btn{min-height:32px;padding:4px 10px;font-size:13px}
+  .themebtn{width:32px;height:32px}
+  .lock{font-size:11px;padding:2px 8px}
+  .tabs{flex-wrap:wrap;overflow:visible;gap:4px;padding:4px;border-radius:12px}
+  .tab{flex:1 1 auto;padding:7px 10px;font-size:13.5px;text-align:center}
+  .drop{padding:16px}
+  .drop .row-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}
+  .drop .row-actions .btn{width:100%;padding-left:8px;padding-right:8px;font-size:13.5px}
+  .drop .row-actions .btn:nth-child(n+3){grid-column:1/-1}
+  .head{gap:10px}
+  .fab{width:54px;height:54px;border-radius:16px;right:16px}
+  .drawer{border-radius:0}
+}
+@media (max-width:380px){.lock{display:none}}
 </style>
 </head>
 <body>
