@@ -858,8 +858,12 @@ function parseEPC(t){const l=String(t).split(/\r?\n/);if(l[0]!=="BCD"||l.length<
 
 /* ===================== Optional: Auslesen mit KI (OpenAI) =====================
    Nur auf Knopfdruck. Der Schlüssel bleibt in diesem Browser (localStorage). Aufruf direkt an api.openai.com, kein eigener Server. */
-const AI_PRICES={"gpt-5-mini":[0.25,2],"gpt-5-nano":[0.05,0.4],"gpt-5.4-mini":[0.75,4.5],"gpt-5.4-nano":[0.2,1.25],"gpt-4.1-mini":[0.4,1.6],"gpt-4o-mini":[0.15,0.6]};
-const aiKey=()=>LS.get("fa.oaKey")||"", aiModel=()=>LS.get("fa.oaModel")||"gpt-5-mini";
+const AI_PRICES={"gpt-6.1-terra":[1,5],"gpt-6-luna":[0.1,0.5],"gpt-5.4-mini":[0.75,4.5],"gpt-5.4-nano":[0.2,1.25]};
+/* Von OpenAI abgeschaltete Modelle (developers.openai.com/api/docs/deprecations) → offizieller Nachfolger */
+const AI_RETIRED={"gpt-5":"gpt-6.1-terra","gpt-5-mini":"gpt-6.1-terra","gpt-5-nano":"gpt-6-luna","gpt-4.1-mini":"gpt-6-luna","gpt-4o-mini":"gpt-6-luna"};
+const aiKey=()=>LS.get("fa.oaKey")||"", aiModel=()=>{const m=(LS.get("fa.oaModel")||"").replace(/-\d{4}-\d{2}-\d{2}$/,"");return AI_RETIRED[m]||m||"gpt-6.1-terra"};
+/* „minimal“ gibt es bei neueren Modellen nicht mehr; „low“ reicht zum Auslesen */
+const aiReason=b=>{if(/^(gpt-5\.|gpt-6|o\d)/.test(b.model)) b.reasoning={effort:"low"};return b};
 function aiEstimate(){const p=AI_PRICES[aiModel()];if(!p) return "Kosten je nach Modell, siehe openai.com/api/pricing";
   const usd=(2500*p[0]+2500*p[1])/1e6;return `ca. ${Math.max(0.1,usd*100).toFixed(1).replace(".",",")} US-Cent pro Beleg (${aiModel()})`}
 function aiCost(u){const p=AI_PRICES[aiModel()];if(!u||!p) return "";const usd=((u.input_tokens||0)*p[0]+(u.output_tokens||0)*p[1])/1e6;return `ca. ${(usd*100).toFixed(2).replace(".",",")} US-Cent`}
@@ -880,7 +884,7 @@ async function aiRead(file){
   const prompt=`Lies diesen deutschen Fahrzeugbeleg (Rechnung, HU-/AU-Bericht, Inspektion, Versicherung …) aus und fülle die Felder. Unbekanntes leer lassen bzw. null. Fällige Termine (nächste HU, nächste Inspektion, nächster Ölwechsel …) in "next", jede Art nur einmal (genau eine nächste HU, bei Pkw in der Regel 24 Monate nach der HU). Bei HU-Berichten alle festgestellten Mängel in "defects" (GM=gering, EM=erheblich, GefM=gefährlich, VU=verkehrsunsicher, Hinweise/Empfehlungen=Hinweis). Heute ist ${todayISO()}.`;
   const body={model:aiModel(),input:[{role:"user",content:[{type:"input_text",text:prompt},isPdf?{type:"input_file",filename:file.name||"beleg.pdf",file_data:url}:{type:"input_image",image_url:url,detail:"high"}]}],
     text:{format:{type:"json_schema",name:"beleg",strict:true,schema}}};
-  if(/^gpt-5/.test(aiModel())) body.reasoning={effort:"minimal"};
+  aiReason(body);
   const r=await withTimeout(fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(body)}),120000,"OpenAI hat nicht geantwortet.");
   const j=await r.json().catch(()=>({}));
   if(!r.ok) throw new Error(r.status===401?"OpenAI-Schlüssel ungültig.":r.status===429?"OpenAI: Limit erreicht oder kein Guthaben.":"OpenAI: "+((j.error&&j.error.message)||r.status));
@@ -1020,7 +1024,7 @@ async function aiReadServicePage(canvas){
     box:{type:"object",additionalProperties:false,required:["x","y","w","h"],properties:{x:{type:"number"},y:{type:"number"},w:{type:"number"},h:{type:"number"}},description:"Bereich dieses Eintrags auf der Seite, relativ 0..1 (x,y = links oben)"}}}}}};
   const body={model:aiModel(),input:[{role:"user",content:[{type:"input_text",text:`Das ist eine Seite eines deutschen Fahrzeug-Serviceheftes (z. B. VW Serviceplan, Inspektionsnachweis). Liste jeden ausgefüllten Eintrag bzw. jedes Stempelfeld einzeln auf: Datum, km-Stand, Serviceart (Inspektion mit/ohne Ölwechsel, LongLife, feste Intervalle …), durchgeführte Arbeiten (kinds), Ölnorm, nächster Service (Datum und/oder km), Werkstatt aus dem Stempel, ob Stempel/Unterschrift vorhanden, Auftragsnummer, kurze Notiz. Leere Vordruckfelder weglassen. Datum als YYYY-MM-DD. Heute ist ${todayISO()}.`},{type:"input_image",image_url:url,detail:"high"}]}],
     text:{format:{type:"json_schema",name:"serviceheft",strict:true,schema}}};
-  if(/^gpt-5/.test(aiModel())) body.reasoning={effort:"minimal"};
+  aiReason(body);
   const r=await withTimeout(fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(body)}),150000,"OpenAI hat nicht geantwortet.");
   const j=await r.json().catch(()=>({}));if(!r.ok) throw new Error(r.status===401?"OpenAI-Schlüssel ungültig.":r.status===429?"OpenAI: Limit erreicht oder kein Guthaben.":"OpenAI: "+((j.error&&j.error.message)||r.status));
   const out=(j.output||[]).flatMap(o=>o.content||[]).find(c=>c.type==="output_text");if(!out) throw new Error("OpenAI hat keine Daten geliefert.");
@@ -1205,7 +1209,7 @@ async function aiReadSpecs(file){
   props.fin={type:"string",description:"FIN, Feld E"};props.plate={type:"string",description:"Kennzeichen, Feld A"};props.ez={type:"string",description:"Erstzulassung (Feld B) als YYYY-MM-DD"};
   const body={model:aiModel(),input:[{role:"user",content:[{type:"input_text",text:"Lies diese deutsche Zulassungsbescheinigung Teil I aus. Unbekanntes leer lassen. Leistung nur kW als Zahl, Hubraum und Gewicht nur als Zahl."},{type:"input_image",image_url:url,detail:"high"}]}],
     text:{format:{type:"json_schema",name:"zb",strict:true,schema:{type:"object",additionalProperties:false,required:Object.keys(props),properties:props}}}};
-  if(/^gpt-5/.test(aiModel())) body.reasoning={effort:"minimal"};
+  aiReason(body);
   const r=await withTimeout(fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(body)}),120000,"OpenAI hat nicht geantwortet.");
   const j=await r.json().catch(()=>({}));if(!r.ok) throw new Error(r.status===401?"OpenAI-Schlüssel ungültig.":"OpenAI: "+((j.error&&j.error.message)||r.status));
   const out=(j.output||[]).flatMap(o=>o.content||[]).find(c=>c.type==="output_text");if(!out) throw new Error("OpenAI hat keine Daten geliefert.");
